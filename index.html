@@ -64,6 +64,8 @@
   <div class="bar">
     <span class="count"><span id="cnt">0</span> символів</span>
     <div class="btns">
+      <button class="btn" id="file">📄 Файл з текстом</button>
+      <input type="file" id="fin" accept=".txt,.md,.srt,.csv,.text,text/*" hidden>
       <button class="btn" id="pause">Пауза</button>
       <button class="btn" id="stop">Стоп</button>
       <button class="btn" id="dl">⬇ Завантажити MP3</button>
@@ -112,6 +114,18 @@ $('dl').onclick=async()=>{
 };
 $('pause').onclick=()=>{ if(!audio)return; if(audio.paused){audio.play();$('pause').textContent='Пауза'}else{audio.pause();$('pause').textContent='Продовжити'} };
 $('stop').onclick=()=>{ if(audio){audio.pause();audio.currentTime=0} $('pause').textContent='Пауза' };
+
+function loadFile(f){
+  if(!f)return;
+  const rd=new FileReader();
+  rd.onload=()=>{ $('text').value=String(rd.result).replace(/^\uFEFF/,''); $('text').oninput(); $('play').click(); };
+  rd.onerror=()=>alert('Не вдалося прочитати файл');
+  rd.readAsText(f,'utf-8');
+}
+$('file').onclick=()=>$('fin').click();
+$('fin').onchange=e=>{loadFile(e.target.files[0]);e.target.value=''};
+document.addEventListener('dragover',e=>e.preventDefault());
+document.addEventListener('drop',e=>{e.preventDefault();loadFile(e.dataTransfer.files[0])});
 </script>
 </body>
 </html>
