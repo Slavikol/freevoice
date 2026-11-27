@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FreeVoice — безкоштовна озвучка тексту</title>
+<style>
+  :root{--bg:#fff;--fg:#0c0a09;--muted:#78716c;--line:#e7e5e4;--soft:#f5f5f4;--accent:#0c0a09}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:Inter,-apple-system,system-ui,sans-serif;background:var(--bg);color:var(--fg);line-height:1.5}
+  header{display:flex;justify-content:space-between;align-items:center;padding:18px 32px;border-bottom:1px solid var(--line)}
+  .logo{font-weight:700;font-size:18px;display:flex;align-items:center;gap:8px}
+  .logo i{display:inline-block;width:3px;height:16px;background:var(--fg);border-radius:2px;box-shadow:6px 0 0 var(--fg),-6px 0 0 var(--fg),12px 0 0 var(--fg)}
+  .logo span{margin-left:14px}
+  nav a{color:var(--muted);text-decoration:none;margin-left:24px;font-size:14px}
+  .hero{text-align:center;padding:64px 20px 28px}
+  .hero h1{font-size:clamp(34px,6vw,60px);margin:0 0 12px;letter-spacing:-.03em;font-weight:600}
+  .hero p{color:var(--muted);font-size:18px;margin:0}
+  .badge{display:inline-block;background:var(--soft);border:1px solid var(--line);border-radius:99px;padding:4px 12px;font-size:13px;margin-bottom:18px}
+  .card{max-width:860px;margin:24px auto 80px;border:1px solid var(--line);border-radius:20px;box-shadow:0 10px 40px rgba(0,0,0,.06);overflow:hidden}
+  .tabs{display:flex;gap:6px;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--soft)}
+  .tabs button{border:0;background:none;padding:8px 14px;border-radius:10px;font-size:14px;cursor:pointer;color:var(--muted)}
+  .tabs button.on{background:#fff;color:var(--fg);box-shadow:0 1px 3px rgba(0,0,0,.1)}
+  textarea{width:100%;height:220px;border:0;outline:0;resize:vertical;padding:22px;font:inherit;font-size:17px}
+  .row{display:flex;flex-wrap:wrap;gap:16px;padding:16px 22px;border-top:1px solid var(--line);align-items:center}
+  .row label{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:4px;min-width:150px;flex:1}
+  select,input[type=range]{width:100%}
+  select{padding:9px 10px;border:1px solid var(--line);border-radius:10px;font:inherit;font-size:14px;background:#fff}
+  .bar{display:flex;justify-content:space-between;align-items:center;padding:14px 22px;border-top:1px solid var(--line);background:var(--soft)}
+  .count{font-size:13px;color:var(--muted)}
+  .btns{display:flex;gap:8px}
+  .btn{border:1px solid var(--line);background:#fff;border-radius:99px;padding:10px 20px;font-size:14px;cursor:pointer}
+  .btn.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+  .btn:disabled{opacity:.4;cursor:not-allowed}
+  .wave{display:flex;gap:3px;align-items:center;height:28px;padding:0 22px 14px;opacity:0;transition:.2s}
+  .wave.on{opacity:1}
+  .wave b{width:3px;background:var(--fg);border-radius:2px;height:6px;animation:w 1s ease-in-out infinite}
+  @keyframes w{50%{height:26px}}
+  .note{max-width:860px;margin:-50px auto 60px;padding:0 20px;color:var(--muted);font-size:13px;text-align:center}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo"><i></i><span>FreeVoice</span></div>
+  <nav><a href="#">Голоси</a><a href="#">Про нас</a></nav>
+</header>
+
+<section class="hero">
+  <div class="badge">100% безкоштовно · без реєстрації</div>
+  <h1>Перетворіть текст на мову</h1>
+  <p>Безкоштовна озвучка українською та ще багатьма мовами</p>
+</section>
+
+<main class="card">
+  <div class="tabs"><button class="on">Text to Speech</button></div>
+  <textarea id="text" placeholder="Введіть або вставте текст для озвучки…">Привіт! Це безкоштовна озвучка тексту прямо у вашому браузері.</textarea>
+  <div class="row">
+    <label>Голос <select id="voice"></select></label>
+    <label>Швидкість: <span id="rv">1.0</span><input id="rate" type="range" min="0.5" max="2" step="0.1" value="1"></label>
+    <label>Тембр: <span id="pv">1.0</span><input id="pitch" type="range" min="0" max="2" step="0.1" value="1"></label>
+    <label>Гучність: <span id="vv">1.0</span><input id="vol" type="range" min="0" max="1" step="0.1" value="1"></label>
+  </div>
+  <div class="wave" id="wave"><b></b><b style="animation-delay:.1s"></b><b style="animation-delay:.2s"></b><b style="animation-delay:.3s"></b><b style="animation-delay:.4s"></b><b style="animation-delay:.2s"></b><b style="animation-delay:.1s"></b></div>
+  <div class="bar">
+    <span class="count"><span id="cnt">0</span> символів</span>
+    <div class="btns">
+      <button class="btn" id="pause">Пауза</button>
+      <button class="btn" id="stop">Стоп</button>
+      <button class="btn" id="dl">⬇ Завантажити MP3</button>
+      <button class="btn primary" id="play">▶ Озвучити</button>
+    </div>
+  </div>
+</main>
+<p class="note">Нейроголоси через безкоштовний edge-tts. Запуск: python3 server.py → http://localhost:8000</p>
+
+<script>
+const $=id=>document.getElementById(id);
+let audio=null, lastUrl=null, lastBlob=null;
+async function load(){
+  const vs=await (await fetch('/api/voices')).json();
+  $('voice').innerHTML=vs.map(v=>`<option value="${v.id}">${v.name.replace('Microsoft ','')} (${v.lang})</option>`).join('');
+}
+load().catch(()=>$('voice').innerHTML='<option>Запустіть server.py</option>');
+[['rate','rv'],['pitch','pv'],['vol','vv']].forEach(([a,b])=>$(a).oninput=()=>{$(b).textContent=(+$(a).value).toFixed(1); if(audio)audio.volume=+$('vol').value});
+$('text').oninput=()=>$('cnt').textContent=$('text').value.length; $('text').oninput();
+async function generate(){
+  const text=$('text').value.trim(); if(!text)return null;
+  $('play').disabled=$('dl').disabled=true; $('play').textContent='Генерація…';
+  try{
+    const r=await fetch('/api/tts',{method:'POST',body:JSON.stringify({text,voice:$('voice').value,
+      rate:Math.round(($('rate').value-1)*100),pitch:Math.round(($('pitch').value-1)*50)})});
+    if(!r.ok)throw new Error(await r.text());
+    lastBlob=await r.blob(); return lastBlob;
+  }catch(e){alert('Помилка: '+e.message);return null}
+  finally{$('play').disabled=$('dl').disabled=false;$('play').textContent='▶ Озвучити'}
+}
+const SILENT='data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
+$('play').onclick=async()=>{
+  if(audio)audio.pause();
+  // Safari: розблокувати відтворення синхронно в обробнику кліку
+  audio=new Audio(SILENT); audio.play().catch(()=>{});
+  const b=await generate(); if(!b)return;
+  if(lastUrl)URL.revokeObjectURL(lastUrl);
+  lastUrl=URL.createObjectURL(b); audio.src=lastUrl; audio.volume=+$('vol').value;
+  audio.onplay=()=>$('wave').classList.add('on');
+  audio.onpause=audio.onended=()=>$('wave').classList.remove('on');
+  audio.play().catch(e=>alert('Не вдалося відтворити: '+e.message));
+};
+$('dl').onclick=async()=>{
+  const b=await generate(); if(!b)return;
+  const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download='freevoice.mp3'; a.click();
+};
+$('pause').onclick=()=>{ if(!audio)return; if(audio.paused){audio.play();$('pause').textContent='Пауза'}else{audio.pause();$('pause').textContent='Продовжити'} };
+$('stop').onclick=()=>{ if(audio){audio.pause();audio.currentTime=0} $('pause').textContent='Пауза' };
+</script>
+</body>
+</html>
