@@ -7,15 +7,33 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 _voices = None
 ALLOWED = {"en-US", "de-DE", "fr-FR", "es-ES"}
 
+CURATED = {
+    "en-US": ["AvaMultilingual", "AndrewMultilingual", "EmmaMultilingual", "BrianMultilingual", "Jenny", "Guy", "Aria"],
+    "de-DE": ["SeraphinaMultilingual", "FlorianMultilingual", "Katja", "Conrad", "Amala", "Tanja", "Christoph"],
+    "fr-FR": ["VivienneMultilingual", "RemyMultilingual", "Denise", "Henri", "Eloise"],
+    "es-ES": ["Elvira", "Alvaro", "Ximena"],
+}
+# Голоси, яких немає у списку сервісу, але вони працюють
+EXTRA = [
+    {"id": "de-DE-SeraphinaMultilingualNeural", "lang": "de-DE", "gender": "Female"},
+    {"id": "de-DE-FlorianMultilingualNeural", "lang": "de-DE", "gender": "Male"},
+]
+
 async def get_voices():
     global _voices
     if _voices is None:
         vs = await edge_tts.list_voices()
-        _voices = sorted(
-            [{"id": v["ShortName"], "name": v["ShortName"].split("-", 2)[2].replace("Neural", ""), "lang": v["Locale"], "gender": v["Gender"]}
-             for v in vs if v["Locale"] in ALLOWED],
-            key=lambda v: (v["lang"], v["name"]),
-        )
+        pool = {v["ShortName"]: {"id": v["ShortName"], "lang": v["Locale"], "gender": v["Gender"]} for v in vs}
+        for e in EXTRA:
+            pool.setdefault(e["id"], e)
+        out = []
+        for lang, names in CURATED.items():
+            for i, n in enumerate(names):
+                v = pool.get(f"{lang}-{n}Neural")
+                if v:
+                    star = "Multilingual" in n
+                    out.append({**v, "name": n.replace("Multilingual", "") + (" ★" if star else ""), "order": i})
+        _voices = sorted(out, key=lambda v: (v["lang"], v["order"]))
     return _voices
 
 async def synth(text, voice, rate, pitch):
