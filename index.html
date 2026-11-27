@@ -126,7 +126,7 @@
 
 <script>
 const $=id=>document.getElementById(id);
-let audio=null, lastUrl=null, lastBlob=null;
+let audio=null, lastUrl=null, lastBlob=null, lastKey='';
 const LANGS={'en-US':'English (US)','de-DE':'Deutsch','fr-FR':'Français','es-ES':'Español'};
 let allVoices=[];
 function fillVoices(){
@@ -143,12 +143,14 @@ load().catch(()=>$('voice').innerHTML='<option>Запустіть server.py</opt
 $('text').oninput=()=>$('cnt').textContent=$('text').value.length; $('text').oninput();
 async function generate(){
   const text=$('text').value.trim(); if(!text)return null;
+  const params={text,voice:$('voice').value,rate:Math.round(($('rate').value-1)*100),pitch:Math.round(($('pitch').value-1)*50)};
+  const key=JSON.stringify(params);
+  if(lastBlob&&lastKey===key)return lastBlob;
   $('play').disabled=$('dl').disabled=true; $('play').textContent='Генерація…';
   try{
-    const r=await fetch('/api/tts',{method:'POST',body:JSON.stringify({text,voice:$('voice').value,
-      rate:Math.round(($('rate').value-1)*100),pitch:Math.round(($('pitch').value-1)*50)})});
+    const r=await fetch('/api/tts',{method:'POST',body:JSON.stringify(params)});
     if(!r.ok)throw new Error(await r.text());
-    lastBlob=await r.blob(); return lastBlob;
+    lastBlob=await r.blob(); lastKey=key; return lastBlob;
   }catch(e){alert('Помилка: '+e.message);return null}
   finally{$('play').disabled=$('dl').disabled=false;$('play').textContent='▶ Озвучити'}
 }

@@ -1,4 +1,4 @@
-import asyncio, json, os
+import asyncio, json, os, re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 import edge_tts
@@ -8,7 +8,7 @@ _voices = None
 ALLOWED = {"en-US", "de-DE", "fr-FR", "es-ES"}
 
 CURATED = {
-    "en-US": ["AvaMultilingual", "AndrewMultilingual", "EmmaMultilingual", "BrianMultilingual", "Jenny", "Guy", "Aria"],
+    "en-US": ["AvaMultilingual", "EmmaMultilingual", "BrianMultilingual", "Jenny", "Guy", "Aria"],
     "de-DE": ["SeraphinaMultilingual", "FlorianMultilingual", "Katja", "Conrad", "Amala", "Tanja", "Christoph"],
     "fr-FR": ["VivienneMultilingual", "RemyMultilingual", "Denise", "Henri", "Eloise"],
     "es-ES": ["Elvira", "Alvaro", "Ximena"],
@@ -36,13 +36,52 @@ async def get_voices():
         _voices = sorted(out, key=lambda v: (v["lang"], v["order"]))
     return _voices
 
-async def synth(text, voice, rate, pitch):
+async def _run(text, voice, rate, pitch):
     c = edge_tts.Communicate(text, voice, rate=f"{rate:+d}%", pitch=f"{pitch:+d}Hz")
     out = bytearray()
     async for ch in c.stream():
         if ch["type"] == "audio":
             out += ch["data"]
     return bytes(out)
+
+def split_text(text, limit=500):
+    """Ділимо текст на шматки за реченнями, щоб озвучувати їх паралельно."""
+    parts = re.split(r"(?<=[.!?…])\s+|\n+", text)
+    chunks, cur = [], ""
+    for p in parts:
+        p = p.strip()
+        if not p:
+            continue
+        while len(p) > limit:  # дуже довге речення ріжемо по пробілу
+            cut = p.rfind(" ", 0, limit)
+            cut = cut if cut > 0 else limit
+            chunks.append(p[:cut]); p = p[cut:].strip()
+        if len(cur) + len(p) + 1 <= limit:
+            cur = f"{cur} {p}".strip()
+        else:
+            if cur: chunks.append(cur)
+            cur = p
+    if cur: chunks.append(cur)
+    return chunks or [text]
+
+async def _one(text, voice, rate, pitch):
+    try:
+        return await _run(text, voice, rate, pitch)
+    except edge_tts.exceptions.NoAudioReceived:
+        # Деякі голоси не підтримують зміну швидкості/тембру — пробуємо без неї
+        if rate or pitch:
+            return await _run(text, voice, 0, 0)
+        raise
+
+async def synth(text, voice, rate, pitch):
+    chunks = split_text(text)
+    if len(chunks) == 1:
+        return await _one(chunks[0], voice, rate, pitch)
+    sem = asyncio.Semaphore(6)
+    async def work(c):
+        async with sem:
+            return await _one(c, voice, rate, pitch)
+    return b"".join(await asyncio.gather(*(work(c) for c in chunks)))
 
 class H(BaseHTTPRequestHandler):
     def _send(self, code, body, ctype):
