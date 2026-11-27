@@ -5,63 +5,97 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FreeVoice — безкоштовна озвучка тексту</title>
 <style>
-  :root{--bg:#fff;--fg:#0c0a09;--muted:#78716c;--line:#e7e5e4;--soft:#f5f5f4;--accent:#0c0a09}
+  :root{--bg:#0a0a0a;--card:#141414;--card2:#1c1c1c;--line:#2a2a2a;--y:#ffd60a;--y2:#ffb800;--fg:#f5f5f5;--muted:#9a9a9a}
   *{box-sizing:border-box}
-  body{margin:0;font-family:Inter,-apple-system,system-ui,sans-serif;background:var(--bg);color:var(--fg);line-height:1.5}
-  header{display:flex;justify-content:space-between;align-items:center;padding:18px 32px;border-bottom:1px solid var(--line)}
-  .logo{font-weight:700;font-size:18px;display:flex;align-items:center;gap:8px}
-  .logo i{display:inline-block;width:3px;height:16px;background:var(--fg);border-radius:2px;box-shadow:6px 0 0 var(--fg),-6px 0 0 var(--fg),12px 0 0 var(--fg)}
-  .logo span{margin-left:14px}
-  nav a{color:var(--muted);text-decoration:none;margin-left:24px;font-size:14px}
-  .hero{text-align:center;padding:64px 20px 28px}
-  .hero h1{font-size:clamp(34px,6vw,60px);margin:0 0 12px;letter-spacing:-.03em;font-weight:600}
-  .hero p{color:var(--muted);font-size:18px;margin:0}
-  .badge{display:inline-block;background:var(--soft);border:1px solid var(--line);border-radius:99px;padding:4px 12px;font-size:13px;margin-bottom:18px}
-  .card{max-width:860px;margin:24px auto 80px;border:1px solid var(--line);border-radius:20px;box-shadow:0 10px 40px rgba(0,0,0,.06);overflow:hidden}
-  .tabs{display:flex;gap:6px;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--soft)}
-  .tabs button{border:0;background:none;padding:8px 14px;border-radius:10px;font-size:14px;cursor:pointer;color:var(--muted)}
-  .tabs button.on{background:#fff;color:var(--fg);box-shadow:0 1px 3px rgba(0,0,0,.1)}
-  textarea{width:100%;height:220px;border:0;outline:0;resize:vertical;padding:22px;font:inherit;font-size:17px}
-  .row{display:flex;flex-wrap:wrap;gap:16px;padding:16px 22px;border-top:1px solid var(--line);align-items:center}
-  .row label{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:4px;min-width:150px;flex:1}
-  select,input[type=range]{width:100%}
-  select{padding:9px 10px;border:1px solid var(--line);border-radius:10px;font:inherit;font-size:14px;background:#fff}
-  .bar{display:flex;justify-content:space-between;align-items:center;padding:14px 22px;border-top:1px solid var(--line);background:var(--soft)}
-  .count{font-size:13px;color:var(--muted)}
-  .btns{display:flex;gap:8px}
-  .btn{border:1px solid var(--line);background:#fff;border-radius:99px;padding:10px 20px;font-size:14px;cursor:pointer}
-  .btn.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
-  .btn:disabled{opacity:.4;cursor:not-allowed}
-  .wave{display:flex;gap:3px;align-items:center;height:28px;padding:0 22px 14px;opacity:0;transition:.2s}
+  html{scroll-behavior:smooth}
+  body{margin:0;font-family:Inter,-apple-system,system-ui,sans-serif;background:var(--bg);color:var(--fg);line-height:1.5;overflow-x:hidden}
+  body:before{content:"";position:fixed;inset:0;background:radial-gradient(600px 400px at 85% -5%,rgba(255,214,10,.18),transparent 70%),radial-gradient(500px 400px at 5% 40%,rgba(255,184,0,.08),transparent 70%);pointer-events:none}
+  header,.hero,.card,.uses,footer{position:relative}
+  header{display:flex;justify-content:space-between;align-items:center;padding:20px 40px;max-width:1200px;margin:0 auto}
+  .logo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:22px;letter-spacing:-.02em}
+  .logo svg{width:34px;height:34px}
+  .logo em{color:var(--y);font-style:normal}
+  .pill{border:1px solid var(--line);border-radius:99px;padding:7px 16px;font-size:13px;color:var(--muted)}
+  .hero{text-align:center;padding:50px 20px 20px;max-width:900px;margin:0 auto}
+  .badge{display:inline-flex;align-items:center;gap:8px;background:rgba(255,214,10,.1);border:1px solid rgba(255,214,10,.35);color:var(--y);border-radius:99px;padding:6px 16px;font-size:13px;font-weight:600;margin-bottom:22px}
+  .badge:before{content:"";width:8px;height:8px;border-radius:50%;background:var(--y);animation:pulse 1.5s infinite}
+  @keyframes pulse{50%{opacity:.3}}
+  h1{font-size:clamp(38px,7vw,74px);line-height:1.02;margin:0 0 18px;letter-spacing:-.04em;font-weight:900}
+  h1 span{background:linear-gradient(90deg,var(--y),var(--y2));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .hero p{color:var(--muted);font-size:19px;margin:0 auto;max-width:560px}
+  @keyframes fl{50%{translate:0 -16px}}
+  @media(max-width:900px){header{padding:16px 20px}}
+  .card{max-width:900px;margin:36px auto 30px;background:var(--card);border:1px solid var(--line);border-radius:26px;overflow:hidden;box-shadow:0 0 0 1px rgba(255,214,10,.06),0 30px 80px rgba(0,0,0,.6),0 0 80px rgba(255,214,10,.07)}
+  .top{display:flex;align-items:center;gap:8px;padding:14px 22px;border-bottom:1px solid var(--line);font-size:14px;color:var(--muted)}
+  .top i{width:10px;height:10px;border-radius:50%;background:var(--y)}.top i:nth-child(2){background:var(--y2);opacity:.6}.top i:nth-child(3){background:#444}
+  .top b{margin-left:8px;color:var(--fg)}
+  textarea{width:100%;height:220px;border:0;outline:0;resize:vertical;padding:24px;font:inherit;font-size:18px;background:transparent;color:var(--fg)}
+  textarea::placeholder{color:#555}
+  .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:18px;padding:20px 24px;border-top:1px solid var(--line);background:var(--card2)}
+  .row label{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;display:flex;flex-direction:column;gap:7px}
+  .row label span{color:var(--y)}
+  select{padding:11px 12px;border:1px solid var(--line);border-radius:12px;font:inherit;font-size:14px;background:#0f0f0f;color:var(--fg);text-transform:none;letter-spacing:0}
+  select:focus{outline:2px solid var(--y)}
+  input[type=range]{width:100%;accent-color:var(--y)}
+  .wave{display:flex;gap:4px;align-items:center;justify-content:center;height:46px;opacity:.25;transition:.3s}
   .wave.on{opacity:1}
-  .wave b{width:3px;background:var(--fg);border-radius:2px;height:6px;animation:w 1s ease-in-out infinite}
-  @keyframes w{50%{height:26px}}
-  .note{max-width:860px;margin:-50px auto 60px;padding:0 20px;color:var(--muted);font-size:13px;text-align:center}
+  .wave b{width:4px;border-radius:3px;background:var(--y);height:8px}
+  .wave.on b{animation:w 1s ease-in-out infinite}
+  @keyframes w{50%{height:34px}}
+  .bar{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center;padding:16px 24px;border-top:1px solid var(--line)}
+  .count{font-size:13px;color:var(--muted)}
+  .btns{display:flex;flex-wrap:wrap;gap:8px}
+  .btn{border:1px solid var(--line);background:#1f1f1f;color:var(--fg);border-radius:99px;padding:11px 20px;font-size:14px;font-weight:600;cursor:pointer;transition:.15s}
+  .btn:hover{border-color:var(--y);color:var(--y)}
+  .btn.primary{background:linear-gradient(90deg,var(--y),var(--y2));color:#000;border:0;font-weight:800;padding:12px 26px;box-shadow:0 6px 24px rgba(255,214,10,.3)}
+  .btn.primary:hover{color:#000;transform:translateY(-1px)}
+  .btn:disabled{opacity:.5;cursor:wait}
+  .uses{max-width:1000px;margin:70px auto 40px;padding:0 20px;text-align:center}
+  .uses h2{font-size:32px;letter-spacing:-.03em;margin:0 0 8px}.uses h2 span{color:var(--y)}
+  .uses>p{color:var(--muted);margin:0 0 32px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:16px}
+  .use{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:26px 18px;transition:.2s}
+  .use:hover{border-color:var(--y);transform:translateY(-4px);box-shadow:0 14px 40px rgba(255,214,10,.1)}
+  .use svg{width:54px;height:54px;margin-bottom:12px}
+  .use b{display:block;font-size:17px}.use small{color:var(--muted)}
+  footer{text-align:center;color:#555;font-size:13px;padding:40px 20px 50px}
+  body{position:relative}
+  header,.hero,.card,.uses,footer{z-index:1}
+  .side{position:absolute;top:0;bottom:0;width:max(0px,calc((100vw - 980px)/2));overflow:hidden;pointer-events:none;z-index:0}
+  .side.l{left:0}.side.r{right:0}
+  .ic{position:absolute;display:grid;place-items:center;background:var(--card);border:1px solid var(--line);box-shadow:0 10px 30px rgba(0,0,0,.5);animation:fl 7s ease-in-out infinite}
+  .ic svg{width:56%;height:56%}
+  @keyframes fl{50%{translate:0 -14px}}
+  @media(max-width:1100px){.side{display:none}}
 </style>
 </head>
 <body>
+<div class="side l" id="sl"></div><div class="side r" id="sr"></div>
 <header>
-  <div class="logo"><i></i><span>FreeVoice</span></div>
-  <nav><a href="#">Голоси</a><a href="#">Про нас</a></nav>
+  <div class="logo">
+    <svg viewBox="0 0 40 40"><rect width="40" height="40" rx="11" fill="#ffd60a"/><g fill="#0a0a0a"><rect x="8" y="16" width="4" height="8" rx="2"/><rect x="14.5" y="10" width="4" height="20" rx="2"/><rect x="21" y="13" width="4" height="14" rx="2"/><rect x="27.5" y="17.5" width="4" height="5" rx="2"/></g></svg>
+    Free<em>Voice</em>
+  </div>
+  <span class="pill">English · Deutsch · Français · Español</span>
 </header>
 
 <section class="hero">
   <div class="badge">100% безкоштовно · без реєстрації</div>
-  <h1>Перетворіть текст на мову</h1>
-  <p>Безкоштовна озвучка українською та ще багатьма мовами</p>
+  <h1>Текст у <span>живий голос</span> за секунду</h1>
+  <p>Озвучуйте відео, подкасти та презентації. Завантажуйте результат у MP3.</p>
 </section>
 
 <main class="card">
-  <div class="tabs"><button class="on">Text to Speech</button></div>
+  <div class="top"><i></i><i></i><i></i><b>Text to Speech</b></div>
   <textarea id="text" placeholder="Введіть або вставте текст для озвучки…">Hello! This is free text to speech.</textarea>
   <div class="row">
     <label>Мова <select id="lang"></select></label>
     <label>Голос <select id="voice"></select></label>
-    <label>Швидкість: <span id="rv">1.0</span><input id="rate" type="range" min="0.5" max="2" step="0.1" value="1"></label>
-    <label>Тембр: <span id="pv">1.0</span><input id="pitch" type="range" min="0" max="2" step="0.1" value="1"></label>
-    <label>Гучність: <span id="vv">1.0</span><input id="vol" type="range" min="0" max="1" step="0.1" value="1"></label>
+    <label>Швидкість <span id="rv">1.0</span><input id="rate" type="range" min="0.5" max="2" step="0.1" value="1"></label>
+    <label>Тембр <span id="pv">1.0</span><input id="pitch" type="range" min="0" max="2" step="0.1" value="1"></label>
+    <label>Гучність <span id="vv">1.0</span><input id="vol" type="range" min="0" max="1" step="0.1" value="1"></label>
   </div>
-  <div class="wave" id="wave"><b></b><b style="animation-delay:.1s"></b><b style="animation-delay:.2s"></b><b style="animation-delay:.3s"></b><b style="animation-delay:.4s"></b><b style="animation-delay:.2s"></b><b style="animation-delay:.1s"></b></div>
+  <div class="wave" id="wave"><b></b><b style="animation-delay:.1s"></b><b style="animation-delay:.2s"></b><b style="animation-delay:.3s"></b><b style="animation-delay:.4s"></b><b style="animation-delay:.5s"></b><b style="animation-delay:.4s"></b><b style="animation-delay:.3s"></b><b style="animation-delay:.2s"></b><b style="animation-delay:.1s"></b><b></b></div>
   <div class="bar">
     <span class="count"><span id="cnt">0</span> символів</span>
     <div class="btns">
@@ -69,12 +103,25 @@
       <input type="file" id="fin" accept=".txt,.md,.srt,.csv,.text,text/*" hidden>
       <button class="btn" id="pause">Пауза</button>
       <button class="btn" id="stop">Стоп</button>
-      <button class="btn" id="dl">⬇ Завантажити MP3</button>
+      <button class="btn" id="dl">⬇ MP3</button>
       <button class="btn primary" id="play">▶ Озвучити</button>
     </div>
   </div>
 </main>
-<p class="note">Нейроголоси через безкоштовний edge-tts. Запуск: python3 server.py → http://localhost:8000</p>
+
+<section class="uses">
+  <h2>Для чого це <span>підходить</span></h2>
+  <p>Один інструмент для будь-якого контенту</p>
+  <div class="grid">
+    <div class="use"><svg viewBox="0 0 54 54"><rect x="3" y="11" width="48" height="32" rx="10" fill="#ffd60a"/><path d="M22 20l14 7-14 7z" fill="#0a0a0a"/></svg><b>Відео</b><small>Закадровий голос для роликів</small></div>
+    <div class="use"><svg viewBox="0 0 54 54" fill="none" stroke="#ffd60a" stroke-width="3.5" stroke-linecap="round"><rect x="19" y="4" width="16" height="28" rx="8" fill="#ffd60a"/><path d="M10 25a17 17 0 0034 0M27 42v8M19 50h16"/></svg><b>Подкасти</b><small>Інтро, реклама, випуски</small></div>
+    <div class="use"><svg viewBox="0 0 54 54" fill="none" stroke="#ffd60a" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M27 14C21 9 12 9 6 12v30c6-3 15-3 21 2 6-5 15-5 21-2V12c-6-3-15-3-21 2zM27 14v30"/></svg><b>Аудіокниги</b><small>Слухайте тексти будь-де</small></div>
+    <div class="use"><svg viewBox="0 0 54 54" fill="none" stroke="#ffd60a" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="14" width="46" height="26" rx="13" fill="#ffd60a"/><path d="M16 22v10M11 27h10" stroke="#0a0a0a"/><circle cx="35" cy="24" r="2.5" fill="#0a0a0a" stroke="none"/><circle cx="41" cy="30" r="2.5" fill="#0a0a0a" stroke="none"/></svg><b>Ігри</b><small>Голоси персонажів</small></div>
+    <div class="use"><svg viewBox="0 0 54 54" fill="none" stroke="#ffd60a" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M27 8L3 20l24 12 24-12z" fill="#ffd60a"/><path d="M12 26v12c8 7 22 7 30 0V26M51 20v14"/></svg><b>Навчання</b><small>Уроки та вивчення мов</small></div>
+  </div>
+</section>
+
+<footer>© FreeVoice</footer>
 
 <script>
 const $=id=>document.getElementById(id);
@@ -134,6 +181,40 @@ $('file').onclick=()=>$('fin').click();
 $('fin').onchange=e=>{loadFile(e.target.files[0]);e.target.value=''};
 document.addEventListener('dragover',e=>e.preventDefault());
 document.addEventListener('drop',e=>{e.preventDefault();loadFile(e.dataTransfer.files[0])});
+
+// Декоративні іконки по боках сторінки (не над текстом)
+(function(){
+  const S='fill="none" stroke="#ffd60a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"';
+  const I=[
+   '<svg viewBox="0 0 32 32"><rect x="2" y="7" width="28" height="18" rx="6" fill="#ffd60a"/><path d="M13 12l8 4-8 4z" fill="#0a0a0a"/></svg>',
+   `<svg viewBox="0 0 32 32" ${S}><rect x="11" y="3" width="10" height="17" rx="5" fill="#ffd60a"/><path d="M6 15a10 10 0 0020 0M16 25v4M11 29h10"/></svg>`,
+   `<svg viewBox="0 0 32 32" ${S}><path d="M5 19v-3a11 11 0 0122 0v3"/><rect x="3" y="18" width="6" height="9" rx="3" fill="#ffd60a"/><rect x="23" y="18" width="6" height="9" rx="3" fill="#ffd60a"/></svg>`,
+   `<svg viewBox="0 0 32 32" ${S}><path d="M16 8c-3-3-9-3-12-1v17c3-2 9-2 12 1 3-3 9-3 12-1V7c-3-2-9-2-12 1zM16 8v17"/></svg>`,
+   `<svg viewBox="0 0 32 32" ${S}><path d="M11 24V7l15-3v17"/><circle cx="8" cy="24" r="3.5" fill="#ffd60a"/><circle cx="23" cy="21" r="3.5" fill="#ffd60a"/></svg>`,
+   `<svg viewBox="0 0 32 32" ${S}><path d="M4 7h24v15H14l-6 5v-5H4z" fill="#ffd60a"/><path d="M10 13h12M10 17h7" stroke="#0a0a0a"/></svg>`,
+   `<svg viewBox="0 0 32 32" ${S}><rect x="2" y="9" width="19" height="14" rx="4" fill="#ffd60a"/><path d="M21 14l9-5v14l-9-5z" fill="#ffd60a"/></svg>`,
+   `<svg viewBox="0 0 32 32" ${S}><rect x="2" y="9" width="28" height="15" rx="7.5" fill="#ffd60a"/><path d="M9 13.5v6M6 16.5h6" stroke="#0a0a0a"/><circle cx="21" cy="15" r="1.6" fill="#0a0a0a" stroke="none"/><circle cx="25" cy="19" r="1.6" fill="#0a0a0a" stroke="none"/></svg>`,
+   `<svg viewBox="0 0 32 32" ${S}><path d="M3 16v0M8 11v10M13 6v20M18 10v12M23 13v6M28 15v2"/></svg>`,
+   `<svg viewBox="0 0 32 32" ${S}><path d="M16 5L2 12l14 7 14-7z" fill="#ffd60a"/><path d="M8 16v6c5 4 11 4 16 0v-6"/></svg>`,
+   `<svg viewBox="0 0 32 32" ${S}><path d="M4 12v8h6l8 6V6l-8 6z" fill="#ffd60a"/><path d="M22 11a7 7 0 010 10M25 7a12 12 0 010 18"/></svg>`,
+   `<svg viewBox="0 0 32 32" ${S}><path d="M16 3l3.9 8.1 8.9 1.2-6.4 6.2 1.6 8.8L16 23l-8 4.3 1.6-8.8-6.4-6.2 8.9-1.2z" fill="#ffd60a"/></svg>`
+  ];
+  function fill(el,seed){
+    const H=document.body.scrollHeight, step=150; let n=0;
+    el.innerHTML='';
+    for(let y=110;y<H-60;y+=step,n++){
+      const r=Math.abs(Math.sin(seed*13+n*7.31));
+      const size=46+Math.round(r*26), w=el.clientWidth;
+      if(w<size+10)continue;
+      const x=8+Math.round(Math.abs(Math.sin(seed*5+n*3.7))*(w-size-16));
+      const d=document.createElement('div'); d.className='ic';
+      d.style.cssText=`top:${y+Math.round(r*40)}px;left:${x}px;width:${size}px;height:${size}px;border-radius:${size*.3}px;rotate:${Math.round((r-.5)*28)}deg;animation-delay:-${(n*1.3).toFixed(1)}s`;
+      d.innerHTML=I[(n*3+seed)%I.length]; el.appendChild(d);
+    }
+  }
+  function build(){fill(document.getElementById('sl'),1);fill(document.getElementById('sr'),4)}
+  addEventListener('load',build); addEventListener('resize',build);
+})();
 </script>
 </body>
 </html>
