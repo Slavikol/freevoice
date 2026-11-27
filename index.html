@@ -100,11 +100,12 @@
     <span class="count"><span id="cnt">0</span> символів</span>
     <div class="btns">
       <button class="btn" id="file">📄 Файл з текстом</button>
-      <input type="file" id="fin" accept=".txt,.md,.srt,.csv,.text,text/*" hidden>
+      <input type="file" id="fin" accept=".txt,.md,.srt,.csv,.docx,.pdf,text/*" hidden>
       <button class="btn" id="pause">Пауза</button>
       <button class="btn" id="stop">Стоп</button>
-      <button class="btn" id="dl">⬇ MP3</button>
+      <button class="btn" id="clear">🗑 Стерти</button>
       <button class="btn primary" id="play">▶ Озвучити</button>
+      <button class="btn primary" id="dl" title="Завантажити" aria-label="Завантажити">⬇</button>
     </div>
   </div>
 </main>
@@ -165,17 +166,42 @@ $('play').onclick=async()=>{
 };
 $('dl').onclick=async()=>{
   const b=await generate(); if(!b)return;
-  const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download='freevoice.mp3'; a.click();
+  const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download=(baseName?baseName+' ':'')+'озвучка.mp3'; a.click();
 };
 $('pause').onclick=()=>{ if(!audio)return; if(audio.paused){audio.play();$('pause').textContent='Пауза'}else{audio.pause();$('pause').textContent='Продовжити'} };
 $('stop').onclick=()=>{ if(audio){audio.pause();audio.currentTime=0} $('pause').textContent='Пауза' };
 
-function loadFile(f){
+let baseName='';
+$('clear').onclick=()=>{
+  if(audio){audio.pause();audio.currentTime=0}
+  $('text').value=''; baseName=''; $('text').oninput(); $('pause').textContent='Пауза'; $('text').focus();
+};
+$('text').addEventListener('input',()=>{baseName=''});
+function loadScript(src){return new Promise((ok,err)=>{const e=document.createElement('script');e.src=src;e.onload=ok;e.onerror=()=>err(new Error('Не вдалося завантажити модуль читання файлу'));document.head.appendChild(e)})}
+async function readFileText(f){
+  const ext=(f.name.split('.').pop()||'').toLowerCase();
+  if(ext==='docx'){
+    if(!window.mammoth)await loadScript('https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js');
+    return (await mammoth.extractRawText({arrayBuffer:await f.arrayBuffer()})).value;
+  }
+  if(ext==='pdf'){
+    if(!window.pdfjsLib)await loadScript('https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js');
+    pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+    const pdf=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise; let out='';
+    for(let i=1;i<=pdf.numPages;i++){const c=await (await pdf.getPage(i)).getTextContent(); out+=c.items.map(x=>x.str).join(' ')+'\n'}
+    return out;
+  }
+  return (await f.text()).replace(/^\uFEFF/,'');
+}
+async function loadFile(f){
   if(!f)return;
-  const rd=new FileReader();
-  rd.onload=()=>{ $('text').value=String(rd.result).replace(/^\uFEFF/,''); $('text').oninput(); $('play').click(); };
-  rd.onerror=()=>alert('Не вдалося прочитати файл');
-  rd.readAsText(f,'utf-8');
+  try{
+    const t=(await readFileText(f)).trim();
+    if(!t){alert('У файлі не знайдено тексту');return}
+    $('text').value=t; $('text').oninput();
+    baseName=f.name.replace(/\.[^.]+$/,'');
+    $('play').click();
+  }catch(e){alert('Не вдалося прочитати файл: '+e.message)}
 }
 $('file').onclick=()=>$('fin').click();
 $('fin').onchange=e=>{loadFile(e.target.files[0]);e.target.value=''};
