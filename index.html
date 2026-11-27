@@ -53,8 +53,9 @@
 
 <main class="card">
   <div class="tabs"><button class="on">Text to Speech</button></div>
-  <textarea id="text" placeholder="Введіть або вставте текст для озвучки…">Привіт! Це безкоштовна озвучка тексту прямо у вашому браузері.</textarea>
+  <textarea id="text" placeholder="Введіть або вставте текст для озвучки…">Hello! This is free text to speech.</textarea>
   <div class="row">
+    <label>Мова <select id="lang"></select></label>
     <label>Голос <select id="voice"></select></label>
     <label>Швидкість: <span id="rv">1.0</span><input id="rate" type="range" min="0.5" max="2" step="0.1" value="1"></label>
     <label>Тембр: <span id="pv">1.0</span><input id="pitch" type="range" min="0" max="2" step="0.1" value="1"></label>
@@ -78,9 +79,16 @@
 <script>
 const $=id=>document.getElementById(id);
 let audio=null, lastUrl=null, lastBlob=null;
+const LANGS={'en-US':'English (US)','de-DE':'Deutsch','fr-FR':'Français','es-ES':'Español'};
+let allVoices=[];
+function fillVoices(){
+  const l=$('lang').value;
+  $('voice').innerHTML=allVoices.filter(v=>v.lang===l).map(v=>`<option value="${v.id}">${v.name} (${v.gender==='Female'?'жін.':'чол.'})</option>`).join('');
+}
 async function load(){
-  const vs=await (await fetch('/api/voices')).json();
-  $('voice').innerHTML=vs.map(v=>`<option value="${v.id}">${v.name.replace('Microsoft ','')} (${v.lang})</option>`).join('');
+  allVoices=await (await fetch('/api/voices')).json();
+  $('lang').innerHTML=Object.entries(LANGS).map(([k,n])=>`<option value="${k}">${n}</option>`).join('');
+  $('lang').onchange=fillVoices; fillVoices();
 }
 load().catch(()=>$('voice').innerHTML='<option>Запустіть server.py</option>');
 [['rate','rv'],['pitch','pv'],['vol','vv']].forEach(([a,b])=>$(a).oninput=()=>{$(b).textContent=(+$(a).value).toFixed(1); if(audio)audio.volume=+$('vol').value});
