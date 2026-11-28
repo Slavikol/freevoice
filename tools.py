@@ -23,10 +23,22 @@ def _cookie_opts():
     COOKIES_BROWSER=chrome|safari|firefox|edge  або файл cookies.txt поруч із server.py."""
     here = os.path.dirname(os.path.abspath(__file__))
     env = os.environ.get("COOKIES_TXT", "").strip()
+    if not env and os.path.exists("/etc/secrets/cookies.txt"):  # Render → Secret Files
+        env = open("/etc/secrets/cookies.txt").read().strip()
     if env:  # вміст cookies.txt у змінній середовища (для Render)
         f = os.path.join(tempfile.gettempdir(), "fv_cookies.txt")
+        lines = []
+        for ln in env.replace("\r", "").split("\n"):
+            ln = ln.strip()
+            if ln and not ln.startswith("#") and "\t" not in ln:  # пробіли замість табуляцій
+                parts = ln.split(None, 6)
+                if len(parts) == 7:
+                    ln = "\t".join(parts)
+            lines.append(ln)
+        if not lines or not lines[0].startswith("# Netscape"):
+            lines.insert(0, "# Netscape HTTP Cookie File")
         with open(f, "w") as fh:
-            fh.write(env + "\n")
+            fh.write("\n".join(lines) + "\n")
         return {"cookiefile": f}
     f = os.path.join(here, "cookies.txt")
     if os.path.exists(f):
@@ -43,7 +55,7 @@ def download(url, workdir):
     import yt_dlp
     base_opts = {
         "outtmpl": os.path.join(workdir, "%(title).80s.%(ext)s"),
-        "format": "bv*[vcodec^=avc1]+ba[ext=m4a]/b[vcodec^=avc1][ext=mp4]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b",
+        "format": "bv*[vcodec^=avc1]+ba[ext=m4a]/b[vcodec^=avc1][ext=mp4]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b/best",
         "merge_output_format": "mp4",
         "ffmpeg_location": ffmpeg_path(),
         "noplaylist": True,
@@ -57,13 +69,13 @@ def download(url, workdir):
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=True)
             return ydl.prepare_filename(info)
+    if shutil.which("node"):  # для розв'язання захисту YouTube (n-challenge)
+        base_opts["js_runtimes"] = {"node": {}}
     # Спроби без акаунта: різні "клієнти" YouTube часто обходять вимогу входу
-    attempts = [base_opts]
+    cookies = _cookie_opts()
+    attempts = ([{**base_opts, **cookies}] if cookies else []) + [base_opts]
     for clients in (["tv", "ios"], ["android_vr"], ["mweb"], ["web_safari"]):
         attempts.append({**base_opts, "extractor_args": {"youtube": {"player_client": clients}}})
-    cookies = _cookie_opts()
-    if cookies:
-        attempts.append({**base_opts, **cookies})
     path, err = None, None
     for opts in attempts:
         try:
@@ -71,8 +83,7 @@ def download(url, workdir):
             break
         except Exception as e:
             err = e
-            msg = str(e).lower()
-            if not any(k in msg for k in NEEDS_LOGIN + ("sign in", "bot", "403", "429", "unavailable")):
+            if "unsupported url" in str(e).lower():
                 raise
     if path is None:
         raise RuntimeError(
