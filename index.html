@@ -342,19 +342,47 @@ async function videoCall(url,opts,st,btn,okMsg){
   }catch(e){$(st).textContent='❌ '+e.message}
   finally{btn.disabled=false}
 }
+async function uploadFile(f,st){
+  const id=Array.from(crypto.getRandomValues(new Uint8Array(16))).map(b=>b.toString(16).padStart(2,'0')).join('');
+  const CH=8*1024*1024, total=Math.ceil(f.size/CH)||1;
+  for(let i=0;i<total;i++){
+    $(st).textContent='⬆ Завантаження файлу… '+Math.round(i/total*100)+'%';
+    let ok=false,err='';
+    for(let a=0;a<3&&!ok;a++){
+      try{
+        const r=await fetch('/api/up?id='+id+'&i='+i,{method:'POST',body:f.slice(i*CH,(i+1)*CH),headers:{...keyHeader(),'Content-Type':'application/octet-stream'}});
+        if(r.status===401){localStorage.removeItem('fvkey');throw new Error('Невірний ключ доступу')}
+        if(r.ok)ok=true; else{const t=await r.text();err=t.trim().startsWith('<')?'Збій сервера':t.slice(0,200)}
+      }catch(e){err=e.message}
+      if(!ok)await new Promise(x=>setTimeout(x,1500));
+    }
+    if(!ok)throw new Error('Не вдалося завантажити файл: '+err);
+  }
+  return id;
+}
 $('dlgo').onclick=()=>{
   const u=$('dlurl').value.trim(); if(!u){$('dlst').textContent='Вставте посилання';return}
   videoCall('/api/dl?url='+encodeURIComponent(u),{},'dlst',$('dlgo'),'Збережено');
 };
-$('ego').onclick=()=>{
+$('ego').onclick=async()=>{
   const f=$('evf').files[0]; if(!f){$('est2').textContent='Оберіть відеофайл';return}
-  const q=new URLSearchParams({fmt:$('efmt').value,start:$('est').value||0,end:$('een').value||0,hook:$('ehook').value,name:f.name,tag:'нова версія '+$('efmt').value});
-  videoCall('/api/edit?'+q,{body:f,headers:{'Content-Type':'application/octet-stream'}},'est2',$('ego'),'Готово');
+  $('ego').disabled=true;
+  try{
+    const up=await uploadFile(f,'est2');
+    const q=new URLSearchParams({up,fmt:$('efmt').value,start:$('est').value||0,end:$('een').value||0,hook:$('ehook').value,name:f.name,tag:'нова версія '+$('efmt').value});
+    await videoCall('/api/edit?'+q,{},'est2',$('ego'),'Готово');
+  }catch(e){$('est2').textContent='❌ '+e.message}
+  finally{$('ego').disabled=false}
 };
-$('ugo').onclick=()=>{
+$('ugo').onclick=async()=>{
   const f=$('uvf').files[0]; if(!f){$('ust').textContent='Оберіть відеофайл';return}
-  const q=new URLSearchParams({level:$('ulv').value,flip:$('uflip').checked?1:0,name:f.name});
-  videoCall('/api/uniq?'+q,{body:f,headers:{'Content-Type':'application/octet-stream'}},'ust',$('ugo'),'Готово');
+  $('ugo').disabled=true;
+  try{
+    const up=await uploadFile(f,'ust');
+    const q=new URLSearchParams({up,level:$('ulv').value,flip:$('uflip').checked?1:0,name:f.name});
+    await videoCall('/api/uniq?'+q,{},'ust',$('ugo'),'Готово');
+  }catch(e){$('ust').textContent='❌ '+e.message}
+  finally{$('ugo').disabled=false}
 };
 </script>
 </body>

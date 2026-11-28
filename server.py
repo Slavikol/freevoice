@@ -13,6 +13,10 @@ MAX_UPLOAD = 1024 * 1024 * 1024  # 1 ГБ
 JOBS = {}  # id -> {status, error, path, name, dir, t}
 
 def _gc_jobs():
+    tmp = tempfile.gettempdir()
+    for n in os.listdir(tmp):
+        if n.startswith("fvup_") and time.time() - os.path.getmtime(os.path.join(tmp, n)) > 3600:
+            shutil.rmtree(os.path.join(tmp, n), ignore_errors=True)
     for k, j in list(JOBS.items()):
         if time.time() - j['t'] > 1800:
             shutil.rmtree(j['dir'], ignore_errors=True); JOBS.pop(k, None)
@@ -152,10 +156,40 @@ class H(BaseHTTPRequestHandler):
                 self._send(200, audio, "audio/mpeg")
             except Exception as e:
                 self._send(500, str(e).encode(), "text/plain")
+        elif p.path == "/api/up":
+            self._chunk(p)
         elif p.path in ("/api/dl", "/api/edit", "/api/uniq"):
             self._video(p)
         else:
             self._send(404, b"not found", "text/plain")
+
+    def _chunk(self, p):
+        if not self._authorized():
+            return self._send(401, "Невірний ключ доступу".encode(), "text/plain")
+        q = {k: v[0] for k, v in parse_qs(p.query).items()}
+        uid = q.get("id", "")
+        if not re.fullmatch(r"[0-9a-f]{32}", uid):
+            return self._send(400, b"bad id", "text/plain")
+        n = int(self.headers.get("Content-Length", 0))
+        if n <= 0 or n > 32 * 1024 * 1024:
+            return self._send(400, b"bad chunk", "text/plain")
+        d = os.path.join(tempfile.gettempdir(), "fvup_" + uid)
+        os.makedirs(d, exist_ok=True)
+        f = os.path.join(d, "in.bin")
+        first = q.get("i", "0") == "0"
+        if not first and not os.path.exists(f):
+            return self._send(400, b"upload lost", "text/plain")
+        left = n
+        with open(f, "wb" if first else "ab") as fh:
+            while left > 0:
+                c = self.rfile.read(min(1 << 20, left))
+                if not c:
+                    break
+                fh.write(c); left -= len(c)
+        if os.path.getsize(f) > MAX_UPLOAD:
+            shutil.rmtree(d, ignore_errors=True)
+            return self._send(400, "Файл завеликий (макс. 1 ГБ)".encode(), "text/plain")
+        self._send(200, b"ok", "text/plain")
 
     def _video(self, p):
         if tools is None:
@@ -173,17 +207,16 @@ class H(BaseHTTPRequestHandler):
                 path, name = tools.download(url, work)
                 self._send_file(path, name)
             else:
-                n = int(self.headers.get("Content-Length", 0))
-                if n <= 0 or n > MAX_UPLOAD:
-                    return self._send(400, "Файл порожній або завеликий (макс. 1 ГБ)".encode(), "text/plain")
                 src = os.path.join(work, "in.bin")
-                left = n
-                with open(src, "wb") as f:
-                    while left > 0:
-                        chunk = self.rfile.read(min(1 << 20, left))
-                        if not chunk:
-                            break
-                        f.write(chunk); left -= len(chunk)
+                uid = q.get("up", "")
+                if re.fullmatch(r"[0-9a-f]{32}", uid):
+                    ud = os.path.join(tempfile.gettempdir(), "fvup_" + uid)
+                    if not os.path.exists(os.path.join(ud, "in.bin")):
+                        return self._send(400, "Файл не завантажено, спробуйте ще раз".encode(), "text/plain")
+                    shutil.move(os.path.join(ud, "in.bin"), src)
+                    shutil.rmtree(ud, ignore_errors=True)
+                else:
+                    return self._send(400, "Немає файлу".encode(), "text/plain")
                 dst = os.path.join(work, "out.mp4")
                 base = os.path.splitext(q.get("name", "video"))[0]
                 _gc_jobs()
