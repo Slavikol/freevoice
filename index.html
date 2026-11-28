@@ -28,7 +28,19 @@
   .card{max-width:900px;margin:36px auto 30px;background:var(--card);border:1px solid var(--line);border-radius:26px;overflow:hidden;box-shadow:0 0 0 1px rgba(255,214,10,.06),0 30px 80px rgba(0,0,0,.6),0 0 80px rgba(255,214,10,.07)}
   .top{display:flex;align-items:center;gap:8px;padding:14px 22px;border-bottom:1px solid var(--line);font-size:14px;color:var(--muted)}
   .top i{width:10px;height:10px;border-radius:50%;background:var(--y)}.top i:nth-child(2){background:var(--y2);opacity:.6}.top i:nth-child(3){background:#444}
-  .top b{margin-left:8px;color:var(--fg)}
+  .top .tab{margin-left:4px;border:0;background:none;color:var(--muted);font:inherit;font-size:14px;font-weight:600;padding:7px 12px;border-radius:10px;cursor:pointer}
+  .top .tab.on{background:rgba(255,214,10,.14);color:var(--y)}
+  .panel{padding:22px 24px 26px;display:flex;flex-direction:column;gap:14px}
+  .panel[hidden],#p-tts[hidden]{display:none}
+  .hint{margin:0;color:var(--muted);font-size:14px}
+  .field{width:100%;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:#0f0f0f;color:var(--fg);font:inherit;font-size:15px}
+  .field:focus{outline:2px solid var(--y)}
+  .panel label{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;display:flex;flex-direction:column;gap:7px}
+  .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+  .result{display:flex;flex-direction:column;align-items:flex-start;gap:12px}
+  .result video{width:100%;max-height:480px;border-radius:14px;background:#000}
+  .result .save{text-decoration:none;display:inline-block}
+  .status{font-size:14px;color:var(--y);min-height:20px;white-space:pre-wrap}
   textarea{width:100%;height:220px;border:0;outline:0;resize:vertical;padding:24px;font:inherit;font-size:18px;background:transparent;color:var(--fg)}
   textarea::placeholder{color:#555}
   .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:18px;padding:20px 24px;border-top:1px solid var(--line);background:var(--card2)}
@@ -86,7 +98,13 @@
 </section>
 
 <main class="card">
-  <div class="top"><i></i><i></i><i></i><b>Text to Speech</b></div>
+  <div class="top"><i></i><i></i><i></i>
+    <button class="tab on" data-p="tts">🎙 Озвучка</button>
+    <button class="tab" data-p="dl">⬇ Відео за посиланням</button>
+    <button class="tab" data-p="edit">✂ Перемонтаж</button>
+    <button class="tab" data-p="uniq">🔀 Унікалізатор</button>
+  </div>
+  <div id="p-tts">
   <textarea id="text" placeholder="Введіть або вставте текст для озвучки…">Hello! This is free text to speech.</textarea>
   <div class="row">
     <label>Мова <select id="lang"></select></label>
@@ -107,6 +125,38 @@
       <button class="btn primary" id="play">▶ Озвучити</button>
       <button class="btn primary" id="dl" title="Завантажити" aria-label="Завантажити">⬇</button>
     </div>
+  </div>
+</div>
+
+  <div id="p-dl" class="panel" hidden>
+    <p class="hint">Вставте посилання на відео (YouTube, TikTok, Instagram) — для особистого користування, наприклад щоб надіслати другу. Завантажуйте лише те, на що маєте право.</p>
+    <input id="dlurl" class="field" placeholder="https://…">
+    <div class="btns"><button class="btn primary" id="dlgo">⬇ Завантажити відео</button></div>
+    <div class="status" id="dlst"></div>
+  </div>
+
+  <div id="p-edit" class="panel" hidden>
+    <p class="hint">Перемонтаж вашого відео: інший формат, інший початок і текст-гачок у перших секундах. Для кожної нової версії змінюйте налаштування.</p>
+    <div class="grid2">
+      <label>Відео <input type="file" id="evf" accept="video/*" class="field"></label>
+      <label>Формат <select id="efmt"><option value="916">Вертикальне 9:16 (Shorts, TikTok, Reels)</option><option value="169">Горизонтальне 16:9</option><option value="11">Квадрат 1:1</option><option value="orig">Без зміни формату</option></select></label>
+      <label>Почати з секунди <input type="number" id="est" class="field" min="0" step="0.5" value="0"></label>
+      <label>Закінчити на секунді (0 = до кінця) <input type="number" id="een" class="field" min="0" step="0.5" value="0"></label>
+    </div>
+    <label class="full">Текст-гачок у перші 3 секунди <input id="ehook" class="field" placeholder="Наприклад: Цього ніхто не очікував"></label>
+    <div class="btns"><button class="btn primary" id="ego">✂ Створити нову версію</button></div>
+    <div class="status" id="est2"></div>
+  </div>
+
+  <div id="p-uniq" class="panel" hidden>
+    <p class="hint">Унікалізатор вашого відео: легкий випадковий кроп, колір, швидкість, шум, очищення метаданих і перекодування. Кожен запуск дає іншу версію. Використовуйте для власних відео.</p>
+    <div class="grid2">
+      <label>Відео <input type="file" id="uvf" accept="video/*" class="field"></label>
+      <label>Сила змін <select id="ulv"><option value="low">Слабка</option><option value="medium" selected>Середня</option><option value="high">Сильна</option></select></label>
+    </div>
+    <label class="full"><input type="checkbox" id="uflip"> Віддзеркалити по горизонталі (текст у кадрі стане дзеркальним)</label>
+    <div class="btns"><button class="btn primary" id="ugo">🔀 Унікалізувати</button></div>
+    <div class="status" id="ust"></div>
   </div>
 </main>
 
@@ -243,6 +293,53 @@ document.addEventListener('drop',e=>{e.preventDefault();loadFile(e.dataTransfer.
   function build(){fill(document.getElementById('sl'),1);fill(document.getElementById('sr'),4)}
   addEventListener('load',build); addEventListener('resize',build);
 })();
+
+// ---- Вкладки та відео-інструменти ----
+document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{
+  document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===t));
+  ['tts','dl','edit','uniq'].forEach(p=>$('p-'+p).hidden=(p!==t.dataset.p));
+});
+let needKey=false;
+fetch('/api/config').then(r=>r.json()).then(c=>{needKey=c.key}).catch(()=>{});
+function keyHeader(){
+  if(!needKey)return {};
+  let k=localStorage.getItem('fvkey');
+  if(!k){k=prompt('Ключ доступу:')||'';localStorage.setItem('fvkey',k)}
+  return {'X-Key':k};
+}
+function saveBlob(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click()}
+async function videoCall(url,opts,st,btn,okMsg){
+  btn.disabled=true; $(st).textContent='⏳ Обробка… це може тривати до кількох хвилин';
+  const old=$(st).parentNode.querySelector('.result'); if(old){const v=old.querySelector('video'); if(v)URL.revokeObjectURL(v.src); old.remove()}
+  try{
+    const r=await fetch(url,{method:'POST',...opts,headers:{...keyHeader(),...(opts.headers||{})}});
+    if(r.status===401){localStorage.removeItem('fvkey');throw new Error('Невірний ключ доступу')}
+    if(!r.ok)throw new Error((await r.text()).slice(0,300));
+    const name=decodeURIComponent(r.headers.get('X-Filename')||'video.mp4');
+    const blob=await r.blob(); const u=URL.createObjectURL(blob);
+    $(st).textContent='✅ '+okMsg+': '+name+' ('+(blob.size/1048576).toFixed(1)+' МБ)';
+    const box=document.createElement('div'); box.className='result';
+    box.innerHTML='<video controls playsinline preload="metadata"></video><a class="btn primary save">💾 Зберегти файл</a>';
+    box.querySelector('video').src=u;
+    const a=box.querySelector('a'); a.href=u; a.download=name;
+    $(st).after(box);
+  }catch(e){$(st).textContent='❌ '+e.message}
+  finally{btn.disabled=false}
+}
+$('dlgo').onclick=()=>{
+  const u=$('dlurl').value.trim(); if(!u){$('dlst').textContent='Вставте посилання';return}
+  videoCall('/api/dl?url='+encodeURIComponent(u),{},'dlst',$('dlgo'),'Збережено');
+};
+$('ego').onclick=()=>{
+  const f=$('evf').files[0]; if(!f){$('est2').textContent='Оберіть відеофайл';return}
+  const q=new URLSearchParams({fmt:$('efmt').value,start:$('est').value||0,end:$('een').value||0,hook:$('ehook').value,name:f.name,tag:'нова версія '+$('efmt').value});
+  videoCall('/api/edit?'+q,{body:f,headers:{'Content-Type':'application/octet-stream'}},'est2',$('ego'),'Готово');
+};
+$('ugo').onclick=()=>{
+  const f=$('uvf').files[0]; if(!f){$('ust').textContent='Оберіть відеофайл';return}
+  const q=new URLSearchParams({level:$('ulv').value,flip:$('uflip').checked?1:0,name:f.name});
+  videoCall('/api/uniq?'+q,{body:f,headers:{'Content-Type':'application/octet-stream'}},'ust',$('ugo'),'Готово');
+};
 </script>
 </body>
 </html>

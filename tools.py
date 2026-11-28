@@ -1,0 +1,158 @@
+"""Відео-інструменти: завантаження за посиланням (yt-dlp) та перемонтаж (ffmpeg).
+Потрібно: pip install yt-dlp imageio-ffmpeg"""
+import os, re, subprocess, tempfile, shutil
+
+FONT_CANDIDATES = [
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+    "/Library/Fonts/Arial.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+]
+
+def ffmpeg_path():
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        p = shutil.which("ffmpeg")
+        if not p:
+            raise RuntimeError("ffmpeg не встановлено (pip install imageio-ffmpeg)")
+        return p
+
+def _cookie_opts():
+    """Куки для сайтів, що вимагають вхід (Instagram тощо). Вмикається вами:
+    COOKIES_BROWSER=chrome|safari|firefox|edge  або файл cookies.txt поруч із server.py."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    f = os.path.join(here, "cookies.txt")
+    if os.path.exists(f):
+        return {"cookiefile": f}
+    b = os.environ.get("COOKIES_BROWSER", "").strip().lower()
+    if b:
+        return {"cookiesfrombrowser": (b,)}
+    return {}
+
+NEEDS_LOGIN = ("empty media response", "login", "cookies", "rate-limit", "private")
+
+def download(url, workdir):
+    """Завантажує відео за посиланням, повертає (шлях, назва файлу)."""
+    import yt_dlp
+    base_opts = {
+        "outtmpl": os.path.join(workdir, "%(title).80s.%(ext)s"),
+        "format": "bv*[vcodec^=avc1]+ba[ext=m4a]/b[vcodec^=avc1][ext=mp4]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b",
+        "merge_output_format": "mp4",
+        "ffmpeg_location": ffmpeg_path(),
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+    }
+    def run(opts):
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+            return ydl.prepare_filename(info)
+    try:
+        path = run(base_opts)
+    except Exception as e:
+        cookies = _cookie_opts()
+        if cookies and any(k in str(e).lower() for k in NEEDS_LOGIN):
+            path = run({**base_opts, **cookies})
+        elif any(k in str(e).lower() for k in NEEDS_LOGIN):
+            raise RuntimeError(
+                "Сайт вимагає вхід в акаунт. Перезапустіть сервер із вашим браузером, де ви увійшли, "
+                "наприклад: COOKIES_BROWSER=chrome python3 server.py") from e
+        else:
+            raise
+    if not os.path.exists(path):
+        alt = os.path.splitext(path)[0] + ".mp4"
+        if os.path.exists(alt):
+            path = alt
+    path = ensure_compatible(path)
+    return path, os.path.basename(path)
+
+def _codecs(path):
+    r = subprocess.run([ffmpeg_path(), "-hide_banner", "-i", path], capture_output=True, text=True)
+    v = re.search(r"Video: (\w+)", r.stderr)
+    a = re.search(r"Audio: (\w+)", r.stderr)
+    return (v.group(1) if v else None, a.group(1) if a else None)
+
+def ensure_compatible(path):
+    """Щоб відео відкривалося всюди (QuickTime, Safari, телефон): H.264 + AAC у .mp4."""
+    v, a = _codecs(path)
+    ok = v == "h264" and (a in (None, "aac")) and path.lower().endswith(".mp4")
+    if ok:
+        return path
+    out = os.path.splitext(path)[0] + " (mp4).mp4"
+    cmd = [ffmpeg_path(), "-y", "-hide_banner", "-loglevel", "error", "-i", path]
+    cmd += ["-c:v", "copy"] if v == "h264" else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p"]
+    cmd += ["-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", out]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0 or not os.path.exists(out):
+        raise RuntimeError("Не вдалося перетворити відео: " + r.stderr.strip()[-300:])
+    return out
+
+def _clean(text):
+    # прибираємо символи, що ламають фільтр ffmpeg
+    return re.sub(r"[\\':%\[\],;=\n\r]", " ", text).strip()[:80]
+
+def edit(src, dst, fmt="916", start=0.0, end=0.0, hook="", hook_secs=3.0):
+    """Перемонтаж: формат, обрізка початку/кінця, текст-гачок на старті."""
+    sizes = {"916": (1080, 1920), "169": (1920, 1080), "11": (1080, 1080)}
+    cmd = [ffmpeg_path(), "-y", "-hide_banner", "-loglevel", "error"]
+    if start > 0:
+        cmd += ["-ss", str(start)]
+    if end > start:
+        cmd += ["-t", str(end - start)]
+    cmd += ["-i", src]
+    if fmt in sizes:
+        w, h = sizes[fmt]
+        vf = (f"[0:v]split[a][b];"
+              f"[a]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},boxblur=25:5[bg];"
+              f"[b]scale={w}:{h}:force_original_aspect_ratio=decrease[fg];"
+              f"[bg][fg]overlay=(W-w)/2:(H-h)/2")
+    else:
+        vf = "[0:v]null"
+    hook = _clean(hook)
+    font = next((f for f in FONT_CANDIDATES if os.path.exists(f)), None)
+    if hook and font:
+        size = 64 if fmt != "169" else 54
+        vf += (f",drawtext=fontfile={font}:text='{hook}':fontsize={size}:fontcolor=white:"
+               f"box=1:boxcolor=black@0.65:boxborderw=22:x=(w-text_w)/2:y=h*0.12:"
+               f"enable='lt(t,{hook_secs})'")
+    cmd += ["-filter_complex", vf + "[v]", "-map", "[v]", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast",
+            "-crf", "22", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+            "-movflags", "+faststart", dst]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr.strip()[-400:] or "ffmpeg помилка")
+
+
+def uniqualize(src, dst, level="medium", flip=False):
+    """Унікалізація власного відео: невеликі випадкові зміни кадру, кольору, швидкості,
+    чистка метаданих і перекодування. Кожен запуск дає іншу версію."""
+    import random
+    k = {"low": 0.6, "medium": 1.0, "high": 1.5}.get(level, 1.0)
+    crop = random.uniform(0.015, 0.03) * k
+    rx, ry = random.random(), random.random()
+    speed = 1 + random.choice([-1, 1]) * random.uniform(0.01, 0.025) * k
+    br = random.uniform(-0.04, 0.04) * k
+    ct = 1 + random.uniform(-0.05, 0.05) * k
+    sat = 1 + random.uniform(-0.08, 0.08) * k
+    gam = 1 + random.uniform(-0.05, 0.05) * k
+    noise = int(round(random.uniform(2, 4) * k))
+    vf = []
+    if flip:
+        vf.append("hflip")
+    vf += [f"setpts=PTS/{speed:.4f}",
+           f"crop=w=trunc(iw*(1-{crop:.4f})/2)*2:h=trunc(ih*(1-{crop:.4f})/2)*2:"
+           f"x=(iw-ow)*{rx:.3f}:y=(ih-oh)*{ry:.3f}",
+           f"scale=trunc(iw/(1-{crop:.4f})/2)*2:trunc(ih/(1-{crop:.4f})/2)*2",
+           f"eq=brightness={br:.3f}:contrast={ct:.3f}:saturation={sat:.3f}:gamma={gam:.3f}",
+           f"noise=alls={noise}:allf=t", "setsar=1"]
+    af = f"atempo={speed:.4f},volume={random.uniform(0.96, 1.04):.3f}"
+    cmd = [ffmpeg_path(), "-y", "-hide_banner", "-loglevel", "error", "-i", src,
+           "-vf", ",".join(vf), "-af", af, "-map", "0:v:0", "-map", "0:a?",
+           "-map_metadata", "-1", "-map_chapters", "-1",
+           "-c:v", "libx264", "-preset", "veryfast", "-crf", str(random.choice([20, 21, 22, 23])),
+           "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", f"{random.choice([128, 160, 192])}k",
+           "-movflags", "+faststart", dst]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr.strip()[-400:] or "ffmpeg помилка")
