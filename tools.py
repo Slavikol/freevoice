@@ -22,6 +22,12 @@ def _cookie_opts():
     """Куки для сайтів, що вимагають вхід (Instagram тощо). Вмикається вами:
     COOKIES_BROWSER=chrome|safari|firefox|edge  або файл cookies.txt поруч із server.py."""
     here = os.path.dirname(os.path.abspath(__file__))
+    env = os.environ.get("COOKIES_TXT", "").strip()
+    if env:  # вміст cookies.txt у змінній середовища (для Render)
+        f = os.path.join(tempfile.gettempdir(), "fv_cookies.txt")
+        with open(f, "w") as fh:
+            fh.write(env + "\n")
+        return {"cookiefile": f}
     f = os.path.join(here, "cookies.txt")
     if os.path.exists(f):
         return {"cookiefile": f}
@@ -44,22 +50,35 @@ def download(url, workdir):
         "quiet": True,
         "no_warnings": True,
     }
+    proxy = os.environ.get("PROXY_URL", "").strip()
+    if proxy:
+        base_opts["proxy"] = proxy
     def run(opts):
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=True)
             return ydl.prepare_filename(info)
-    try:
-        path = run(base_opts)
-    except Exception as e:
-        cookies = _cookie_opts()
-        if cookies and any(k in str(e).lower() for k in NEEDS_LOGIN):
-            path = run({**base_opts, **cookies})
-        elif any(k in str(e).lower() for k in NEEDS_LOGIN):
-            raise RuntimeError(
-                "Сайт вимагає вхід в акаунт. Перезапустіть сервер із вашим браузером, де ви увійшли, "
-                "наприклад: COOKIES_BROWSER=chrome python3 server.py") from e
-        else:
-            raise
+    # Спроби без акаунта: різні "клієнти" YouTube часто обходять вимогу входу
+    attempts = [base_opts]
+    for clients in (["tv", "ios"], ["android_vr"], ["mweb"], ["web_safari"]):
+        attempts.append({**base_opts, "extractor_args": {"youtube": {"player_client": clients}}})
+    cookies = _cookie_opts()
+    if cookies:
+        attempts.append({**base_opts, **cookies})
+    path, err = None, None
+    for opts in attempts:
+        try:
+            path = run(opts)
+            break
+        except Exception as e:
+            err = e
+            msg = str(e).lower()
+            if not any(k in msg for k in NEEDS_LOGIN + ("sign in", "bot", "403", "429", "unavailable")):
+                raise
+    if path is None:
+        raise RuntimeError(
+            "Не вдалося завантажити: сервіс блокує запити з сервера (YouTube/Instagram часто так роблять "
+            "для хмарних IP). Спробуйте інше посилання (TikTok і публічні відео зазвичай працюють) "
+            "або пізніше. Деталі: " + str(err)[:200]) from err
     if not os.path.exists(path):
         alt = os.path.splitext(path)[0] + ".mp4"
         if os.path.exists(alt):
