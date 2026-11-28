@@ -1,7 +1,26 @@
-import asyncio, json, os, re
+import asyncio, json, os, re, secrets, shutil, tempfile, threading, time, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
+from urllib.parse import urlparse, parse_qs
+import yt
 import edge_tts
+
+MAX_UPLOAD = 2 * 1024 * 1024 * 1024  # 2 ГБ
+JOBS = {}  # id -> {uid, status, error, video, progress, t}
+SECURE = yt.BASE_URL.startswith("https")
+PRIVACY = (
+    "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+    "<title>Політика конфіденційності — FreeVoice</title><body style='font:16px/1.6 sans-serif;max-width:700px;margin:40px auto;padding:0 16px'>"
+    "<h1>Політика конфіденційності FreeVoice</h1>"
+    "<p>Сервіс дозволяє увійти через Google і завантажувати ваші відео на ваш канал YouTube.</p>"
+    "<p><b>Що ми зберігаємо:</b> ваш email і ідентифікатор Google, токен доступу для завантаження відео, особистий ключ сервісу. "
+    "Відеофайли зберігаються тимчасово на сервері лише на час завантаження в YouTube і потім видаляються.</p>"
+    "<p><b>Що ми робимо з доступом:</b> використовуємо його лише щоб завантажувати відео, які ви самі вказали. "
+    "Ми не читаємо ваші відео, не змінюємо й не видаляємо їх, не передаємо дані третім особам.</p>"
+    "<p><b>Як відключити:</b> кнопка «Відключити» на сайті видаляє збережений токен; доступ можна також скасувати на "
+    "<a href='https://myaccount.google.com/permissions'>myaccount.google.com/permissions</a>.</p>"
+    "<p>Використання даних Google відповідає <a href='https://developers.google.com/terms/api-services-user-data-policy'>"
+    "Google API Services User Data Policy</a>, включно з вимогами Limited Use.</p>"
+    "<p><a href='/'>← На головну</a></p>").encode()
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 _voices = None
@@ -84,17 +103,69 @@ async def synth(text, voice, rate, pitch):
     return b"".join(await asyncio.gather(*(work(c) for c in chunks)))
 
 class H(BaseHTTPRequestHandler):
-    def _send(self, code, body, ctype):
+    def _send(self, code, body, ctype, headers=()):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        for k, v in headers:
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
+
+    def _json(self, obj, code=200, headers=()):
+        self._send(code, json.dumps(obj).encode(), "application/json", headers)
+
+    def _redirect(self, url, headers=()):
+        self._send(302, b"", "text/plain", [("Location", url), *headers])
+
+    def _cookie(self, name):
+        for part in self.headers.get("Cookie", "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == name:
+                return v
+        return ""
+
+    def _setcookie(self, name, value, age):
+        return ("Set-Cookie", f"{name}={value}; Path=/; Max-Age={age}; HttpOnly; SameSite=Lax" + ("; Secure" if SECURE else ""))
+
+    def _user(self):
+        auth = self.headers.get("Authorization", "")
+        if auth.startswith("Bearer "):
+            return yt.user_by_key(auth[7:].strip())
+        return yt.user_by_session(self._cookie("fv_s"))
 
     def do_GET(self):
         p = urlparse(self.path)
         if p.path == "/api/voices":
             self._send(200, json.dumps(asyncio.run(get_voices())).encode(), "application/json")
+        elif p.path == "/privacy":
+            self._send(200, PRIVACY, "text/html; charset=utf-8")
+        elif p.path == "/auth/login":
+            if not yt.enabled():
+                return self._send(501, "Вхід через Google не налаштовано на сервері".encode(), "text/plain; charset=utf-8")
+            st = secrets.token_urlsafe(16)
+            self._redirect(yt.login_url(st), [self._setcookie("fv_state", st, 600)])
+        elif p.path == "/auth/callback":
+            q = {k: v[0] for k, v in parse_qs(p.query).items()}
+            if q.get("error") or not q.get("code") or q.get("state") != self._cookie("fv_state"):
+                return self._redirect("/?yt=denied")
+            try:
+                uid = yt.finish_login(q["code"])
+                self._redirect("/?yt=ok", [self._setcookie("fv_s", yt.new_session(uid), 30 * 86400),
+                                           self._setcookie("fv_state", "", 0)])
+            except Exception as e:
+                print("login error:", e)
+                self._redirect("/?yt=error")
+        elif p.path == "/api/me":
+            u = self._user()
+            self._json({"enabled": yt.enabled(),
+                        "user": ({"email": u["email"], "key": u["api_key"], "connected": bool(u["refresh_token"])} if u else None)})
+        elif p.path == "/api/job":
+            u = self._user()
+            j = JOBS.get(parse_qs(p.query).get("id", [""])[0])
+            if not u or not j or j["uid"] != u["id"]:
+                return self._json({"status": "error", "error": "Завдання не знайдено"}, 404)
+            self._json({k: j[k] for k in ("status", "error", "video", "progress")})
         elif p.path in ("/", "/index.html"):
             self._send(200, open(os.path.join(ROOT, "index.html"), "rb").read(), "text/html; charset=utf-8")
         else:
@@ -110,9 +181,85 @@ class H(BaseHTTPRequestHandler):
                 self._send(200, audio, "audio/mpeg")
             except Exception as e:
                 self._send(500, str(e).encode(), "text/plain")
+        elif p.path == "/auth/logout":
+            yt.end_session(self._cookie("fv_s"))
+            self._json({"ok": True}, headers=[self._setcookie("fv_s", "", 0)])
+        elif p.path in ("/api/key/reset", "/api/disconnect", "/api/up", "/api/publish"):
+            u = self._user()
+            if not u:
+                return self._json({"error": "Потрібно увійти (або вказати ключ)"}, 401)
+            try:
+                if p.path == "/api/key/reset":
+                    self._json({"key": yt.reset_key(u["id"])})
+                elif p.path == "/api/disconnect":
+                    yt.forget(u["id"]); self._json({"ok": True})
+                elif p.path == "/api/up":
+                    self._chunk(p, u)
+                else:
+                    self._publish(p, u)
+            except Exception as e:
+                self._json({"error": str(e)[:300]}, 500)
         else:
             self._send(404, b"not found", "text/plain")
 
+    def _chunk(self, p, u):
+        q = {k: v[0] for k, v in parse_qs(p.query).items()}
+        uid = q.get("id", "")
+        if not re.fullmatch(r"[0-9a-f]{32}", uid):
+            return self._json({"error": "bad id"}, 400)
+        n = int(self.headers.get("Content-Length", 0))
+        if n <= 0 or n > 32 * 1024 * 1024:
+            return self._json({"error": "bad chunk"}, 400)
+        d = os.path.join(tempfile.gettempdir(), "fvup_" + uid)
+        os.makedirs(d, exist_ok=True)
+        f = os.path.join(d, "in.bin")
+        first = q.get("i", "0") == "0"
+        if not first and not os.path.exists(f):
+            return self._json({"error": "upload lost"}, 400)
+        left = n
+        with open(f, "wb" if first else "ab") as fh:
+            while left > 0:
+                c = self.rfile.read(min(1 << 20, left))
+                if not c:
+                    break
+                fh.write(c); left -= len(c)
+        if os.path.getsize(f) > MAX_UPLOAD:
+            shutil.rmtree(d, ignore_errors=True)
+            return self._json({"error": "Файл завеликий (макс. 2 ГБ)"}, 400)
+        self._json({"ok": True})
+
+    def _publish(self, p, u):
+        q = {k: v[0] for k, v in parse_qs(p.query).items()}
+        uid = q.get("up", "")
+        src = os.path.join(tempfile.gettempdir(), "fvup_" + uid, "in.bin")
+        if not re.fullmatch(r"[0-9a-f]{32}", uid) or not os.path.exists(src):
+            return self._json({"error": "Файл не завантажено, спробуйте ще раз"}, 400)
+        if not u["refresh_token"]:
+            return self._json({"error": "YouTube не підключено. Натисніть «Підключити YouTube»"}, 400)
+        title = q.get("title", "").strip()
+        if not title:
+            return self._json({"error": "Вкажіть заголовок"}, 400)
+        for k, j in list(JOBS.items()):  # прибираємо старі завдання
+            if time.time() - j["t"] > 3600:
+                JOBS.pop(k, None)
+        jid = uuid.uuid4().hex
+        j = JOBS[jid] = {"uid": u["id"], "status": "work", "error": "", "video": "", "progress": 0, "t": time.time()}
+        def task():
+            try:
+                tok = yt.access_token(u)
+                def prog(x): j["progress"] = round(x, 3)
+                j["video"] = yt.upload(src, tok, title, q.get("description", ""), q.get("privacy", "private"),
+                                       q.get("publishAt", ""), prog)
+                j["status"] = "done"
+            except Exception as e:
+                j["status"], j["error"] = "error", str(e)[:300]
+            finally:
+                shutil.rmtree(os.path.dirname(src), ignore_errors=True)
+                j["t"] = time.time()
+        threading.Thread(target=task, daemon=True).start()
+        self._json({"job": jid})
+
 if __name__ == "__main__":
+    yt.init_db()
     print("FreeVoice: http://localhost:8000")
     ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("PORT", 8000))), H).serve_forever()

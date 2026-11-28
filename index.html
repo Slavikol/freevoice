@@ -99,6 +99,8 @@
 
 <main class="card">
   <div class="top"><i></i><i></i><i></i>
+    <button class="tab on" data-p="tts">🎙 Озвучка</button>
+    <button class="tab" data-p="yt">▶ YouTube</button>
   </div>
   <div id="p-tts">
   <textarea id="text" placeholder="Введіть або вставте текст для озвучки…">Hello! This is free text to speech.</textarea>
@@ -124,6 +126,31 @@
   </div>
 </div>
 
+
+  <div id="p-yt" class="panel" hidden>
+    <div id="yt-off" hidden><p class="hint">Вхід через Google ще не налаштовано на сервері.</p></div>
+    <div id="yt-login" hidden>
+      <p class="hint">Увійдіть через Google, щоб підключити свій YouTube-канал. Ми отримаємо дозвіл лише <b>завантажувати</b> відео — не читати й не видаляти. <a href="/privacy" style="color:var(--y)">Політика конфіденційності</a></p>
+      <div class="btns"><a class="btn primary" href="/auth/login" style="text-decoration:none">▶ Підключити YouTube</a></div>
+    </div>
+    <div id="yt-main" hidden>
+      <p class="hint">Ви увійшли як <b id="yt-email"></b> <a href="#" id="yt-out" style="color:var(--y)">Вийти</a></p>
+      <div id="yt-conn" class="btns"></div>
+      <label>Ваш особистий ключ (для автоматизації й скриптів)
+        <input id="yt-key" class="field" readonly onclick="this.select()"></label>
+      <div class="btns"><button class="btn" id="yt-copy">Копіювати ключ</button><button class="btn" id="yt-reset">Згенерувати новий</button></div>
+      <hr style="border:0;border-top:1px solid var(--line);width:100%">
+      <div class="grid2">
+        <label>Відеофайл <input type="file" id="yt-file" accept="video/*" class="field"></label>
+        <label>Доступ <select id="yt-priv"><option value="private">Приватне</option><option value="unlisted">За посиланням</option><option value="public">Публічне</option></select></label>
+      </div>
+      <label>Заголовок <input id="yt-title" class="field" maxlength="100"></label>
+      <label>Опис <textarea id="yt-desc" class="field" style="height:90px;font-size:15px;padding:12px 14px"></textarea></label>
+      <label>Запланувати публікацію (необов'язково) <input type="datetime-local" id="yt-at" class="field"></label>
+      <div class="btns"><button class="btn primary" id="yt-go">▶ Завантажити в YouTube</button></div>
+      <div class="status" id="yt-st"></div>
+    </div>
+  </div>
 </main>
 
 <section class="uses">
@@ -259,6 +286,69 @@ document.addEventListener('drop',e=>{e.preventDefault();loadFile(e.dataTransfer.
   function build(){fill(document.getElementById('sl'),1);fill(document.getElementById('sr'),4)}
   addEventListener('load',build); addEventListener('resize',build);
 })();
+</script>
+<script>
+document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{
+  document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===t));
+  ['tts','yt'].forEach(p=>document.getElementById('p-'+p).hidden=(p!==t.dataset.p));
+  if(t.dataset.p==='yt')ytLoad();
+});
+const Y=id=>document.getElementById(id);
+async function ytLoad(){
+  const d=await (await fetch('/api/me')).json();
+  Y('yt-off').hidden=d.enabled; Y('yt-login').hidden=!d.enabled||!!d.user; Y('yt-main').hidden=!d.user;
+  if(d.user){
+    Y('yt-email').textContent=d.user.email; Y('yt-key').value=d.user.key;
+    Y('yt-conn').innerHTML=d.user.connected?'<span class="hint">✅ YouTube підключено</span> <button class="btn" id="yt-disc">Відключити</button>'
+      :'<span class="hint">⚠ YouTube не підключено</span> <a class="btn primary" href="/auth/login" style="text-decoration:none">Підключити знову</a>';
+    const b=Y('yt-disc'); if(b)b.onclick=async()=>{await fetch('/api/disconnect',{method:'POST'});ytLoad()};
+  }
+}
+Y('yt-out').onclick=async e=>{e.preventDefault();await fetch('/auth/logout',{method:'POST'});ytLoad()};
+Y('yt-copy').onclick=()=>{navigator.clipboard.writeText(Y('yt-key').value);Y('yt-copy').textContent='Скопійовано ✓'};
+Y('yt-reset').onclick=async()=>{if(!confirm('Старий ключ перестане працювати. Продовжити?'))return;
+  const r=await (await fetch('/api/key/reset',{method:'POST'})).json(); Y('yt-key').value=r.key};
+async function ytUpload(f){
+  const id=Array.from(crypto.getRandomValues(new Uint8Array(16))).map(b=>b.toString(16).padStart(2,'0')).join('');
+  const CH=8*1024*1024,total=Math.ceil(f.size/CH)||1;
+  for(let i=0;i<total;i++){
+    Y('yt-st').textContent='⬆ Завантаження на сервер… '+Math.round(i/total*100)+'%';
+    let ok=false,err='';
+    for(let a=0;a<3&&!ok;a++){
+      try{
+        const r=await fetch('/api/up?id='+id+'&i='+i,{method:'POST',body:f.slice(i*CH,(i+1)*CH),headers:{'Content-Type':'application/octet-stream'}});
+        if(r.ok)ok=true; else{const t=await r.text();err=t.trim().startsWith('<')?'Збій сервера':t.slice(0,200)}
+      }catch(e){err=e.message}
+      if(!ok)await new Promise(x=>setTimeout(x,1500));
+    }
+    if(!ok)throw new Error('Не вдалося завантажити файл: '+err);
+  }
+  return id;
+}
+Y('yt-go').onclick=async()=>{
+  const f=Y('yt-file').files[0], title=Y('yt-title').value.trim();
+  if(!f){Y('yt-st').textContent='Оберіть відеофайл';return}
+  if(!title){Y('yt-st').textContent='Вкажіть заголовок';return}
+  Y('yt-go').disabled=true;
+  try{
+    const up=await ytUpload(f);
+    const q=new URLSearchParams({up,title,description:Y('yt-desc').value,privacy:Y('yt-priv').value});
+    if(Y('yt-at').value)q.set('publishAt',new Date(Y('yt-at').value).toISOString());
+    const r=await fetch('/api/publish?'+q,{method:'POST'}); const d=await r.json();
+    if(!r.ok)throw new Error(d.error||'Помилка');
+    for(;;){
+      await new Promise(x=>setTimeout(x,3000));
+      const s=await (await fetch('/api/job?id='+d.job)).json();
+      if(s.status==='error')throw new Error(s.error);
+      if(s.status==='done'){Y('yt-st').innerHTML='✅ Завантажено: <a style="color:var(--y)" target="_blank" href="https://studio.youtube.com/video/'+s.video+'/edit">відкрити в YouTube Studio</a>';break}
+      Y('yt-st').textContent='⏳ Відправка в YouTube… '+Math.round((s.progress||0)*100)+'%';
+    }
+  }catch(e){Y('yt-st').textContent='❌ '+e.message}
+  finally{Y('yt-go').disabled=false}
+};
+const m=location.search.match(/yt=(\w+)/);
+if(m){document.querySelector('.tab[data-p=yt]').click();history.replaceState(null,'','/');
+  if(m[1]!=='ok')setTimeout(()=>Y('yt-st')&&(Y('yt-st').textContent='❌ Вхід не вдався або дозвіл не надано. Спробуйте ще раз.'),300)}
 </script>
 </body>
 </html>
