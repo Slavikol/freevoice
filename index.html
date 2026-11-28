@@ -314,9 +314,25 @@ async function videoCall(url,opts,st,btn,okMsg){
   try{
     const r=await fetch(url,{method:'POST',...opts,headers:{...keyHeader(),...(opts.headers||{})}});
     if(r.status===401){localStorage.removeItem('fvkey');throw new Error('Невірний ключ доступу')}
-    if(!r.ok)throw new Error((await r.text()).slice(0,300));
-    const name=decodeURIComponent(r.headers.get('X-Filename')||'video.mp4');
-    const blob=await r.blob(); const u=URL.createObjectURL(blob);
+    if(!r.ok){const tx=await r.text(); throw new Error(tx.trim().startsWith('<')?'Сервер не відповів (завеликий файл або перевантаження). Спробуйте коротше/менше відео':tx.slice(0,300))}
+    let rr=r;
+    if((r.headers.get('Content-Type')||'').includes('json')){
+      const {job}=await r.json(); const t0=Date.now();
+      for(;;){
+        await new Promise(x=>setTimeout(x,2500));
+        const s=await fetch('/api/job?id='+job,{headers:keyHeader()});
+        if(!s.ok)throw new Error('Втрачено зв\'язок із завданням, спробуйте ще раз');
+        const d=await s.json();
+        if(d.status==='error')throw new Error(d.error||'Помилка обробки');
+        if(d.status==='done')break;
+        $(st).textContent='⏳ Обробка… '+Math.round((Date.now()-t0)/1000)+' с';
+        if(Date.now()-t0>1800000)throw new Error('Занадто довго');
+      }
+      rr=await fetch('/api/result?id='+job,{headers:keyHeader()});
+      if(!rr.ok)throw new Error('Не вдалося отримати результат');
+    }
+    const name=decodeURIComponent(rr.headers.get('X-Filename')||'video.mp4');
+    const blob=await rr.blob(); const u=URL.createObjectURL(blob);
     $(st).textContent='✅ '+okMsg+': '+name+' ('+(blob.size/1048576).toFixed(1)+' МБ)';
     const box=document.createElement('div'); box.className='result';
     box.innerHTML='<video controls playsinline preload="metadata"></video><a class="btn primary save">💾 Зберегти файл</a>';

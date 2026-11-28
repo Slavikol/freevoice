@@ -170,7 +170,8 @@ def uniqualize(src, dst, level="medium", flip=False):
     vf = []
     if flip:
         vf.append("hflip")
-    vf += [f"setpts=PTS/{speed:.4f}",
+    vf += ["scale='if(gt(iw,ih),min(1280,iw),-2)':'if(gt(iw,ih),-2,min(1280,ih))'",
+           f"setpts=PTS/{speed:.4f}",
            f"crop=w=trunc(iw*(1-{crop:.4f})/2)*2:h=trunc(ih*(1-{crop:.4f})/2)*2:"
            f"x=(iw-ow)*{rx:.3f}:y=(ih-oh)*{ry:.3f}",
            f"scale=trunc(iw/(1-{crop:.4f})/2)*2:trunc(ih/(1-{crop:.4f})/2)*2",
@@ -180,7 +181,7 @@ def uniqualize(src, dst, level="medium", flip=False):
     cmd = [ffmpeg_path(), "-y", "-hide_banner", "-loglevel", "error", "-i", src,
            "-vf", ",".join(vf), "-af", af, "-map", "0:v:0", "-map", "0:a?",
            "-map_metadata", "-1", "-map_chapters", "-1",
-           "-c:v", "libx264", "-preset", "veryfast", "-crf", str(random.choice([20, 21, 22, 23])),
+           "-c:v", "libx264", "-preset", "ultrafast", "-threads", "2", "-crf", str(random.choice([22, 23, 24])),
            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", f"{random.choice([128, 160, 192])}k",
            "-movflags", "+faststart", dst]
     r = subprocess.run(cmd, capture_output=True, text=True)

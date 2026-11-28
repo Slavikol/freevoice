@@ -1,4 +1,4 @@
-import asyncio, json, os, re, shutil, tempfile
+import asyncio, json, os, re, shutil, tempfile, threading, time, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote
 import edge_tts
@@ -9,6 +9,13 @@ except Exception:  # інструменти відео необов'язкові
     tools = None
 ACCESS_KEY = os.environ.get("ACCESS_KEY", "")  # якщо задано — потрібен для відео-інструментів
 MAX_UPLOAD = 1024 * 1024 * 1024  # 1 ГБ
+
+JOBS = {}  # id -> {status, error, path, name, dir, t}
+
+def _gc_jobs():
+    for k, j in list(JOBS.items()):
+        if time.time() - j['t'] > 1800:
+            shutil.rmtree(j['dir'], ignore_errors=True); JOBS.pop(k, None)
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 _voices = None
@@ -118,6 +125,18 @@ class H(BaseHTTPRequestHandler):
             self._send(200, json.dumps(asyncio.run(get_voices())).encode(), "application/json")
         elif p.path == "/api/config":
             self._send(200, json.dumps({"video": tools is not None, "key": bool(ACCESS_KEY)}).encode(), "application/json")
+        elif p.path in ("/api/job", "/api/result"):
+            if not self._authorized():
+                return self._send(401, "Невірний ключ доступу".encode(), "text/plain")
+            j = JOBS.get(parse_qs(p.query).get("id", [""])[0])
+            if not j:
+                return self._send(404, "Завдання не знайдено (можливо, застаріло). Спробуйте ще раз".encode(), "text/plain")
+            if p.path == "/api/job":
+                self._send(200, json.dumps({"status": j["status"], "error": j.get("error", "")}).encode(), "application/json")
+            elif j["status"] != "done":
+                self._send(409, b"not ready", "text/plain")
+            else:
+                self._send_file(j["path"], j["name"])
         elif p.path in ("/", "/index.html"):
             self._send(200, open(os.path.join(ROOT, "index.html"), "rb").read(), "text/html; charset=utf-8")
         else:
@@ -145,6 +164,7 @@ class H(BaseHTTPRequestHandler):
             return self._send(401, "Невірний ключ доступу".encode(), "text/plain")
         q = {k: v[0] for k, v in parse_qs(p.query).items()}
         work = tempfile.mkdtemp(prefix="fv_")
+        keep = False
         try:
             if p.path == "/api/dl":
                 url = q.get("url", "").strip()
@@ -166,20 +186,34 @@ class H(BaseHTTPRequestHandler):
                         f.write(chunk); left -= len(chunk)
                 dst = os.path.join(work, "out.mp4")
                 base = os.path.splitext(q.get("name", "video"))[0]
-                if p.path == "/api/uniq":
-                    tools.uniqualize(src, dst, q.get("level", "medium"), q.get("flip") == "1")
-                    self._send_file(dst, f"{base} унікальне.mp4")
-                else:
-                    tools.edit(src, dst, q.get("fmt", "916"), float(q.get("start", 0) or 0),
-                               float(q.get("end", 0) or 0), q.get("hook", ""))
-                    self._send_file(dst, f"{base} {q.get('tag', 'нова версія')}.mp4")
+                _gc_jobs()
+                jid = uuid.uuid4().hex
+                j = JOBS[jid] = {"status": "work", "dir": work, "t": time.time(), "path": dst}
+                keep = True
+                def task():
+                    try:
+                        if p.path == "/api/uniq":
+                            tools.uniqualize(src, dst, q.get("level", "medium"), q.get("flip") == "1")
+                            j["name"] = f"{base} унікальне.mp4"
+                        else:
+                            tools.edit(src, dst, q.get("fmt", "916"), float(q.get("start", 0) or 0),
+                                       float(q.get("end", 0) or 0), q.get("hook", ""))
+                            j["name"] = f"{base} {q.get('tag', 'нова версія')}.mp4"
+                        os.remove(src)
+                        j["status"] = "done"
+                    except Exception as e:
+                        j["status"], j["error"] = "error", str(e)[:500]
+                    j["t"] = time.time()
+                threading.Thread(target=task, daemon=True).start()
+                return self._send(200, json.dumps({"job": jid}).encode(), "application/json")
         except Exception as e:
             try:
                 self._send(500, str(e)[:500].encode(), "text/plain")
             except Exception:
                 pass
         finally:
-            shutil.rmtree(work, ignore_errors=True)
+            if not keep:
+                shutil.rmtree(work, ignore_errors=True)
 
 if __name__ == "__main__":
     print("FreeVoice: http://localhost:8000")
