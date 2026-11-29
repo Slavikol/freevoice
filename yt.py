@@ -123,9 +123,20 @@ def user_by_id(uid):
     r = db("SELECT id,email FROM users WHERE id=?", (uid,))
     return {"id": r[0][0], "email": r[0][1]} if r else None
 
+_sess = {}
+
 def user_by_session(tok):
     if not tok:
         return None
+    hit = _sess.get(tok)
+    if hit and time.time() - hit[0] < 120:
+        return hit[1]
+    u = _user_by_session(tok)
+    if u:
+        _sess[tok] = (time.time(), u)
+    return u
+
+def _user_by_session(tok):
     r = db("SELECT u.id,u.email FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.created>?",
            (tok, int(time.time()) - 30 * 86400))
     return {"id": r[0][0], "email": r[0][1]} if r else None
@@ -145,6 +156,7 @@ def new_session(uid):
     return tok
 
 def end_session(tok):
+    _sess.pop(tok, None)
     db("DELETE FROM sessions WHERE token=?", (tok,))
 
 # ---------- Google OAuth ----------
@@ -454,9 +466,12 @@ def _call(path, params, st):
             raise
 
 def trends_stale():
-    r = db("SELECT MIN(tried) FROM trend_meta")
-    n = db("SELECT COUNT(*) FROM trend_meta")[0][0]
-    return n < len(REGIONS) or (r[0][0] or 0) < time.time() - TREND_EVERY
+    """Свіжі дані — раз на 4 год; після помилки пробуємо знову вже через 5 хв."""
+    rows = db("SELECT tried,err FROM trend_meta")
+    if len(rows) < len(REGIONS):
+        return True
+    now = time.time()
+    return any((t or 0) < now - (300 if e else TREND_EVERY) for t, e in rows)
 
 def refresh_trends():
     """Шукає нові ШІ-відео за 24 год у кожній країні (~100 одиниць квоти на країну)."""

@@ -29,6 +29,16 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 STATIC = {"/static/studio.css": ("static/studio.css", "text/css; charset=utf-8"),
           "/static/app.js": ("static/app.js", "application/javascript; charset=utf-8")}
 CHAT_LAST, REFRESH_LAST, RUNNING = {}, {}, set()
+CACHE = {}
+
+def cached(key, fn):
+    """Публічні відповіді кешуємо в памʼяті: fn() -> (значення, ttl_сек). Менше запитів до бази Render."""
+    e = CACHE.get(key)
+    if e and time.time() < e[0]:
+        return e[1]
+    v, ttl = fn()
+    CACHE[key] = (time.time() + ttl, v)
+    return v
 
 def _bg_refresh():
     """Раз на 30 хв оновлює статистику каналів, старіших за 6 годин (для свіжого рейтингу)."""
@@ -223,12 +233,14 @@ class H(BaseHTTPRequestHandler):
             self._redirect("/#/overview", [self._setcookie("fv_s", open(os.path.join(ROOT, ".demo_token")).read().strip(), 86400)])
         elif p.path == "/api/trends":
             q = {k: v[0] for k, v in parse_qs(p.query).items()}
-            running = yt.TREND_LOCK.locked()
-            if yt.trends_stale() and not running:
-                threading.Thread(target=yt.refresh_trends, daemon=True).start(); running = True
-            d = yt.get_trends(q.get("region", "all"), q.get("sort", "views"), q.get("theme", ""))
-            d["refreshing"] = running
-            self._json(d)
+            def build():
+                running = yt.TREND_LOCK.locked()
+                if not running and yt.trends_stale():
+                    threading.Thread(target=yt.refresh_trends, daemon=True).start(); running = True
+                d = yt.get_trends(q.get("region", "all"), q.get("sort", "views"), q.get("theme", ""))
+                d["refreshing"] = running
+                return d, (4 if running or not d["items"] else 45)
+            self._json(cached(("tr", q.get("region", "all"), q.get("sort", "views"), q.get("theme", "")), build))
         elif p.path == "/api/stats":
             u = yt.user_by_session(self._cookie("fv_s"))
             if not u:
@@ -247,9 +259,11 @@ class H(BaseHTTPRequestHandler):
                 c["id"] in RUNNING for c in yt.channels(u["id"]))})
         elif p.path == "/api/top":
             sort = parse_qs(p.query).get("sort", ["subs"])[0]
-            top, totals = yt.leaderboard(sort)
-            totals["users"] = yt.user_count()
-            self._json({"top": top, "totals": totals})
+            def build():
+                top, totals = yt.leaderboard(sort)
+                totals["users"] = yt.user_count()
+                return {"top": top, "totals": totals}, 60
+            self._json(cached(("top", sort), build))
         elif p.path == "/api/chat":
             u = yt.user_by_session(self._cookie("fv_s"))
             if not u:
