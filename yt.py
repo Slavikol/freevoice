@@ -465,7 +465,10 @@ def refresh_trends():
                 db("INSERT INTO trend_meta(region,fetched,tried,err) VALUES(?,?,?,?)", (region, now, now, ""))
             except Exception as e:
                 db("DELETE FROM trend_meta WHERE region=?", (region,))
-                db("INSERT INTO trend_meta(region,fetched,tried,err) VALUES(?,?,?,?)", (region, 0, now, str(e)[:200]))
+                msg = str(e)
+                if "insufficient" in msg.lower():
+                    msg = "Токен каналу не має права на пошук. Додайте змінну YT_API_KEY у Render → Environment."
+                db("INSERT INTO trend_meta(region,fetched,tried,err) VALUES(?,?,?,?)", (region, 0, now, msg[:200]))
     finally:
         TREND_LOCK.release()
 

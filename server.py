@@ -254,7 +254,11 @@ class H(BaseHTTPRequestHandler):
             self._send(200, open(os.path.join(ROOT, "index.html"), "rb").read(), "text/html; charset=utf-8")
         elif p.path in STATIC:
             f, ct = STATIC[p.path]
-            self._send(200, open(os.path.join(ROOT, f), "rb").read(), ct, [("Cache-Control", "no-cache")])
+            # шукаємо і в static/, і поруч із server.py (на випадок, якщо папку не залили)
+            for cand in (os.path.join(ROOT, f), os.path.join(ROOT, os.path.basename(f))):
+                if os.path.isfile(cand):
+                    return self._send(200, open(cand, "rb").read(), ct, [("Cache-Control", "no-cache")])
+            self._send(404, b"file missing on server", "text/plain")
         else:
             self._send(404, b"not found", "text/plain")
 
