@@ -9,7 +9,7 @@ const dayLabel = d => new Date(d * 86400000).toLocaleDateString('uk', {day: 'num
 const ago = t => { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 1 ? 'щойно' : m < 60 ? m + ' хв тому' : m < 1440 ? Math.round(m / 60) + ' год тому' : Math.round(m / 1440) + ' дн тому'; };
 
 let ME = {enabled: false, user: null};
-let STATS = null, STATS_T = 0;
+let STATS = null, STATS_T = 0, STATS_BUSY = false, busyTries = 0;
 let cleanup = null;
 let toastT;
 function toast(t) { const e = $('toast'); e.textContent = t; e.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove('show'), 2800); }
@@ -47,7 +47,7 @@ async function loadMe() {
 async function getStats(force) {
   if (!ME.user) return null;
   if (!force && STATS && Date.now() - STATS_T < 60000) return STATS;
-  STATS = (await api('/api/stats')).channels; STATS_T = Date.now();
+  const d = await api('/api/stats'); STATS = d.channels; STATS_T = Date.now(); STATS_BUSY = !!d.refreshing;
   return STATS;
 }
 const uniq = chs => { const s = new Set(); return chs.filter(c => c.yt_id && !s.has(c.yt_id) && s.add(c.yt_id)); };
@@ -110,10 +110,13 @@ function topRows(top, mine, sort) {
     top.map((c, i) => {
       const f = (k) => k === 'subs' && c.hidden_subs ? '—' : nf.format(c[k]);
       const k2 = sort === 'views' ? 'subs' : 'views', k3 = sort === 'videos' ? 'subs' : 'videos';
-      return `<a class="lrow ${mine.has(c.yt_id) ? 'me' : ''}" href="https://www.youtube.com/channel/${esc(c.yt_id)}" target="_blank" rel="noopener">
+      const vids = (c.top || []).length ? c.top.map(v => `<a class="vrow" href="https://www.youtube.com/watch?v=${esc(v.id)}" target="_blank" rel="noopener"><img src="${esc(v.thumb)}" alt="" loading="lazy"><span class="vt2"><b>${esc(v.title)}</b><small>${esc(v.at)}</small></span><span class="vv"><b>${nf.format(v.views)}</b><small>переглядів</small></span><span class="play">▶ Дивитись</span></a>`).join('')
+        : '<p class="hint" style="padding:6px 4px">Найпопулярніші відео зʼявляться після наступного оновлення статистики каналу.</p>';
+      return `<div class="citem ${mine.has(c.yt_id) ? 'mine' : ''}"><div class="lrow clk" tabindex="0">
         <span class="n ${i < 3 ? 'm' + (i + 1) : ''}">${i < 3 ? ['🥇', '🥈', '🥉'][i] : i + 1}</span>
-        <span class="nm">${av(c.title, c.thumb)}<span style="min-width:0"><b>${esc(c.title)}</b><small>${esc(c.handle || '')}${mine.has(c.yt_id) ? ' · це ви' : ''}</small></span></span>
-        <span class="v act">${f(sort)}</span><span class="v dim hide-m">${f(k2)}</span><span class="v dim hide-m">${f(k3)}</span></a>`;
+        <span class="nm">${av(c.title, c.thumb)}<span style="min-width:0"><b>${esc(c.title)}</b><small>${esc(c.handle || '')}${mine.has(c.yt_id) ? ' · це ви' : ''} · <span class="chev">▸ топ-відео</span></small></span></span>
+        <span class="v act">${f(sort)}</span><span class="v dim hide-m">${f(k2)}</span><span class="v dim hide-m">${f(k3)}</span></div>
+        <div class="cvids" hidden><div class="cv-h"><b>🔥 Найпопулярніші відео каналу</b><a class="btn sm" href="https://www.youtube.com/channel/${esc(c.yt_id)}" target="_blank" rel="noopener">Відкрити канал ↗</a></div>${vids}</div></div>`;
     }).join('') + '</div>';
 }
 const videoRows = vs => `<div class="list"><div class="lrow head vid"><span></span><span>Відео</span><span class="v">Перегляди</span><span class="v hide-m">Лайки</span><span class="v hide-m">Коменти</span></div>` +
@@ -186,6 +189,7 @@ const VIEWS = {
     };
     if (st.length === 1) sel = st[0].id;
     draw();
+    if (STATS_BUSY && busyTries++ < 4) { const t = setTimeout(() => { if (curView() === 'stats') { STATS_T = 0; route(); } }, 6000); cleanup = () => clearTimeout(t); } else busyTries = 0;
   }},
 
   top: {title: 'Топ каналів', async render(v) {
@@ -310,7 +314,7 @@ async function pollChat() {
 function startChatLoop() {
   clearTimeout(chatTimer);
   if (!ME.user) return;
-  const tick = async () => { await pollChat(); chatTimer = setTimeout(tick, curView() === 'chat' ? 2500 : 12000); };
+  const tick = async () => { await pollChat(); chatTimer = setTimeout(tick, document.hidden ? 60000 : curView() === 'chat' ? 4000 : 25000); };
   tick();
 }
 
@@ -448,6 +452,12 @@ async function route() {
   if (k === 'chat') { startChatLoop(); }
 }
 addEventListener('hashchange', route);
+$('view').addEventListener('click', e => {
+  const r = e.target.closest('.clk'); if (!r || e.target.closest('a')) return;
+  const box = r.nextElementSibling, open = box.hidden;
+  box.hidden = !open; r.classList.toggle('open', open);
+});
+$('view').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList.contains('clk')) e.target.click(); });
 $('burger').onclick = () => { $('side').classList.add('open'); $('scrim').classList.add('show'); };
 $('scrim').onclick = () => { $('side').classList.remove('open'); $('scrim').classList.remove('show'); };
 

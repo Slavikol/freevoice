@@ -28,7 +28,7 @@ PRIVACY = (
 ROOT = os.path.dirname(os.path.abspath(__file__))
 STATIC = {"/static/studio.css": ("static/studio.css", "text/css; charset=utf-8"),
           "/static/app.js": ("static/app.js", "application/javascript; charset=utf-8")}
-CHAT_LAST, REFRESH_LAST = {}, {}
+CHAT_LAST, REFRESH_LAST, RUNNING = {}, {}, set()
 
 def _bg_refresh():
     """Раз на 30 хв оновлює статистику каналів, старіших за 6 годин (для свіжого рейтингу)."""
@@ -233,9 +233,18 @@ class H(BaseHTTPRequestHandler):
             u = yt.user_by_session(self._cookie("fv_s"))
             if not u:
                 return self._json({"error": "login"}, 401)
-            for ch in yt.stale_channels(u["id"], 3600):
-                yt.refresh_stats(ch)
-            self._json({"channels": yt.user_stats(u["id"])})
+            stale = [c for c in yt.stale_channels(u["id"], 3600) if c["id"] not in RUNNING]
+            if stale:  # оновлюємо у фоні, щоб сторінка відкривалась миттєво
+                RUNNING.update(c["id"] for c in stale)
+                def work(chs=stale):
+                    for c in chs:
+                        try:
+                            yt.refresh_stats(c)
+                        finally:
+                            RUNNING.discard(c["id"])
+                threading.Thread(target=work, daemon=True).start()
+            self._json({"channels": yt.user_stats(u["id"]), "refreshing": bool(stale) or any(
+                c["id"] in RUNNING for c in yt.channels(u["id"]))})
         elif p.path == "/api/top":
             sort = parse_qs(p.query).get("sort", ["subs"])[0]
             top, totals = yt.leaderboard(sort)
