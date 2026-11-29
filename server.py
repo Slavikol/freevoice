@@ -1,6 +1,6 @@
 import asyncio, json, os, re, secrets, shutil, tempfile, threading, time, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, quote, unquote
 import yt
 import edge_tts
 
@@ -9,13 +9,16 @@ JOBS = {}  # id -> {uid, status, error, video, progress, t}
 SECURE = yt.BASE_URL.startswith("https")
 PRIVACY = (
     "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
-    "<title>Політика конфіденційності — FreeVoice</title><body style='font:16px/1.6 sans-serif;max-width:700px;margin:40px auto;padding:0 16px'>"
-    "<h1>Політика конфіденційності FreeVoice</h1>"
-    "<p>Сервіс дозволяє увійти через Google і завантажувати ваші відео на ваш канал YouTube.</p>"
+    "<title>Політика конфіденційності — Hivecast</title><body style='font:16px/1.6 sans-serif;max-width:700px;margin:40px auto;padding:0 16px'>"
+    "<h1>Політика конфіденційності Hivecast</h1>"
+    "<p>Hivecast дозволяє увійти через Google і завантажувати ваші відео на ваш канал YouTube.</p>"
     "<p><b>Що ми зберігаємо:</b> ваш email і ідентифікатор Google, токен доступу для завантаження відео, особистий ключ сервісу. "
     "Відеофайли зберігаються тимчасово на сервері лише на час завантаження в YouTube і потім видаляються.</p>"
-    "<p><b>Що ми робимо з доступом:</b> використовуємо його лише щоб завантажувати відео, які ви самі вказали. "
-    "Ми не читаємо ваші відео, не змінюємо й не видаляємо їх, не передаємо дані третім особам.</p>"
+    "<p><b>Що ми робимо з доступом:</b> дозвіл «завантаження» використовується лише щоб завантажувати відео, які ви самі вказали. "
+    "Дозвіл «перегляд» (youtube.readonly) використовується лише щоб показати вам статистику вашого каналу: підписники, перегляди, "
+    "кількість відео та перелік останніх відео. Ми не змінюємо й не видаляємо ваші відео і не передаємо дані третім особам.</p>"
+    "<p><b>Що бачать інші користувачі:</b> у рейтингу «Топ каналів» показуються лише публічні дані каналу (назва, аватар, підписники, перегляди, "
+    "кількість відео). Ви можете сховати свій канал із рейтингу в налаштуваннях. Повідомлення в чаті бачать усі, хто увійшов; ваш email ніколи не показується.</p>"
     "<p><b>Як відключити:</b> кнопка «Відключити» на сайті видаляє збережений токен; доступ можна також скасувати на "
     "<a href='https://myaccount.google.com/permissions'>myaccount.google.com/permissions</a>.</p>"
     "<p>Використання даних Google відповідає <a href='https://developers.google.com/terms/api-services-user-data-policy'>"
@@ -23,6 +26,21 @@ PRIVACY = (
     "<p><a href='/'>← На головну</a></p>").encode()
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
+STATIC = {"/static/studio.css": ("static/studio.css", "text/css; charset=utf-8"),
+          "/static/app.js": ("static/app.js", "application/javascript; charset=utf-8")}
+CHAT_LAST, REFRESH_LAST = {}, {}
+
+def _bg_refresh():
+    """Раз на 30 хв оновлює статистику каналів, старіших за 6 годин (для свіжого рейтингу)."""
+    while True:
+        time.sleep(1800)
+        try:
+            for ch in yt.stale_channels(None, 6 * 3600):
+                yt.refresh_stats(ch)
+            if yt.trends_stale():
+                yt.refresh_trends()
+        except Exception as e:
+            print("bg refresh:", e)
 _voices = None
 ALLOWED = {"en-US", "de-DE", "fr-FR", "es-ES"}
 
@@ -128,11 +146,16 @@ class H(BaseHTTPRequestHandler):
     def _setcookie(self, name, value, age):
         return ("Set-Cookie", f"{name}={value}; Path=/; Max-Age={age}; HttpOnly; SameSite=Lax" + ("; Secure" if SECURE else ""))
 
-    def _user(self):
+    def _auth(self):
+        """(користувач, канал). За ключем — це конкретний канал; за сесією сайту канал = None."""
         auth = self.headers.get("Authorization", "")
         if auth.startswith("Bearer "):
-            return yt.user_by_key(auth[7:].strip())
-        return yt.user_by_session(self._cookie("fv_s"))
+            ch = yt.channel_by_key(auth[7:].strip())
+            return (yt.user_by_id(ch["user_id"]), ch) if ch else (None, None)
+        return yt.user_by_session(self._cookie("fv_s")), None
+
+    def _user(self):
+        return self._auth()[0]
 
     def do_GET(self):
         p = urlparse(self.path)
@@ -143,31 +166,95 @@ class H(BaseHTTPRequestHandler):
         elif p.path == "/auth/login":
             if not yt.enabled():
                 return self._send(501, "Вхід через Google не налаштовано на сервері".encode(), "text/plain; charset=utf-8")
+            q = {k: v[0] for k, v in parse_qs(p.query).items()}
+            mode = ""
+            if self._user():
+                if q.get("add"):
+                    mode = "new:" + quote(q.get("label", "")[:60])
+                elif q.get("re"):
+                    mode = "re:" + re.sub(r"[^0-9a-f]", "", q["re"])
             st = secrets.token_urlsafe(16)
-            self._redirect(yt.login_url(st), [self._setcookie("fv_state", st, 600)])
+            self._redirect(yt.login_url(st, bool(mode)), [self._setcookie("fv_state", st, 600), self._setcookie("fv_add", mode, 600)])
         elif p.path == "/auth/callback":
             q = {k: v[0] for k, v in parse_qs(p.query).items()}
             if q.get("error") or not q.get("code") or q.get("state") != self._cookie("fv_state"):
                 return self._redirect("/?yt=denied")
             try:
-                uid = yt.finish_login(q["code"])
-                self._redirect("/?yt=ok", [self._setcookie("fv_s", yt.new_session(uid), 30 * 86400),
-                                           self._setcookie("fv_state", "", 0)])
+                info = yt.finish_login(q["code"])
+                mode = self._cookie("fv_add")
+                me = self._user()
+                clear = [self._setcookie("fv_state", "", 0), self._setcookie("fv_add", "", 0)]
+                if me and mode.startswith("new:"):
+                    cid = yt.add_channel(me["id"], unquote(mode[4:]) or "Новий канал", info["refresh_token"])
+                    yt.set_channel_email(cid, info["email"])
+                    threading.Thread(target=lambda: yt.refresh_stats(yt.channel(cid, me["id"])), daemon=True).start()
+                    return self._redirect("/?yt=ok", clear)
+                if me and mode.startswith("re:"):
+                    yt.set_channel_token(mode[3:], me["id"], info["refresh_token"], info["email"])
+                    c2 = yt.channel(mode[3:], me["id"])
+                    if c2:
+                        threading.Thread(target=lambda: yt.refresh_stats(c2), daemon=True).start()
+                    return self._redirect("/?yt=ok", clear)
+                uid = yt.upsert_user(info)
+                chs = yt.channels(uid)
+                if not chs:
+                    cid = yt.add_channel(uid, "Канал 1", info["refresh_token"])
+                    yt.set_channel_email(cid, info["email"])
+                elif len(chs) == 1 and not chs[0]["refresh_token"]:
+                    yt.set_channel_token(chs[0]["id"], uid, info["refresh_token"], info["email"])
+                self._redirect("/?yt=ok", [self._setcookie("fv_s", yt.new_session(uid), 30 * 86400)] + clear)
             except Exception as e:
                 print("login error:", e)
                 self._redirect("/?yt=error")
         elif p.path == "/api/me":
-            u = self._user()
+            u, ch = self._auth()
+            chs = [ch] if ch else (yt.channels(u["id"]) if u else [])
             self._json({"enabled": yt.enabled(),
-                        "user": ({"email": u["email"], "key": u["api_key"], "connected": bool(u["refresh_token"])} if u else None)})
+                        "user": ({"email": u["email"], "channels": [
+                            {"id": c["id"], "label": c["label"], "key": c["api_key"], "connected": bool(c["refresh_token"]), "google": c.get("google_email", "")}
+                            for c in chs]} if u else None)})
         elif p.path == "/api/job":
             u = self._user()
             j = JOBS.get(parse_qs(p.query).get("id", [""])[0])
             if not u or not j or j["uid"] != u["id"]:
                 return self._json({"status": "error", "error": "Завдання не знайдено"}, 404)
-            self._json({k: j[k] for k in ("status", "error", "video", "progress")})
+            self._json({k: j[k] for k in ("status", "error", "video", "progress", "warn")})
+        elif p.path == "/demo" and os.environ.get("FV_DEMO") == "1":
+            self._redirect("/#/overview", [self._setcookie("fv_s", open(os.path.join(ROOT, ".demo_token")).read().strip(), 86400)])
+        elif p.path == "/api/trends":
+            q = {k: v[0] for k, v in parse_qs(p.query).items()}
+            running = yt.TREND_LOCK.locked()
+            if yt.trends_stale() and not running:
+                threading.Thread(target=yt.refresh_trends, daemon=True).start(); running = True
+            d = yt.get_trends(q.get("region", "all"), q.get("sort", "views"), q.get("theme", ""))
+            d["refreshing"] = running
+            self._json(d)
+        elif p.path == "/api/stats":
+            u = yt.user_by_session(self._cookie("fv_s"))
+            if not u:
+                return self._json({"error": "login"}, 401)
+            for ch in yt.stale_channels(u["id"], 3600):
+                yt.refresh_stats(ch)
+            self._json({"channels": yt.user_stats(u["id"])})
+        elif p.path == "/api/top":
+            sort = parse_qs(p.query).get("sort", ["subs"])[0]
+            top, totals = yt.leaderboard(sort)
+            totals["users"] = yt.user_count()
+            self._json({"top": top, "totals": totals})
+        elif p.path == "/api/chat":
+            u = yt.user_by_session(self._cookie("fv_s"))
+            if not u:
+                return self._json({"error": "login"}, 401)
+            try:
+                after = int(parse_qs(p.query).get("after", ["0"])[0])
+            except ValueError:
+                after = 0
+            self._json({"messages": yt.messages_after(after, u["id"])})
         elif p.path in ("/", "/index.html"):
             self._send(200, open(os.path.join(ROOT, "index.html"), "rb").read(), "text/html; charset=utf-8")
+        elif p.path in STATIC:
+            f, ct = STATIC[p.path]
+            self._send(200, open(os.path.join(ROOT, f), "rb").read(), ct, [("Cache-Control", "no-cache")])
         else:
             self._send(404, b"not found", "text/plain")
 
@@ -184,19 +271,52 @@ class H(BaseHTTPRequestHandler):
         elif p.path == "/auth/logout":
             yt.end_session(self._cookie("fv_s"))
             self._json({"ok": True}, headers=[self._setcookie("fv_s", "", 0)])
-        elif p.path in ("/api/key/reset", "/api/disconnect", "/api/up", "/api/publish"):
-            u = self._user()
+        elif p.path == "/api/chat":
+            u = yt.user_by_session(self._cookie("fv_s"))
+            if not u:
+                return self._json({"error": "Увійдіть, щоб писати в чат"}, 401)
+            try:
+                text = " ".join(str(json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0)))).get("text", "")).split())[:500]
+            except Exception:
+                return self._json({"error": "bad request"}, 400)
+            if not text:
+                return self._json({"error": "Порожнє повідомлення"}, 400)
+            if time.time() - CHAT_LAST.get(u["id"], 0) < 1.5:
+                return self._json({"error": "Не так швидко"}, 429)
+            CHAT_LAST[u["id"]] = time.time()
+            self._json({"id": yt.post_message(u, text)})
+        elif p.path in ("/api/stats/refresh", "/api/channel/public", "/api/channel/rename"):
+            u = yt.user_by_session(self._cookie("fv_s"))
+            if not u:
+                return self._json({"error": "login"}, 401)
+            q = {k: v[0] for k, v in parse_qs(p.query).items()}
+            ch = yt.channel(q.get("id", ""), u["id"])
+            if not ch:
+                return self._json({"error": "Канал не знайдено"}, 404)
+            if p.path == "/api/channel/rename":
+                yt.db("UPDATE channels SET label=? WHERE id=? AND user_id=?", ((q.get("label", "").strip()[:60] or ch["label"]), ch["id"], u["id"]))
+                return self._json({"ok": True})
+            if p.path == "/api/channel/public":
+                yt.set_public(ch["id"], u["id"], q.get("v") == "1")
+                return self._json({"ok": True})
+            if time.time() - REFRESH_LAST.get(ch["id"], 0) < 60:
+                return self._json({"error": "Оновлювати можна раз на хвилину"}, 429)
+            REFRESH_LAST[ch["id"]] = time.time()
+            self._json({"error": yt.refresh_stats(ch)})
+        elif p.path in ("/api/channel/reset", "/api/channel/delete", "/api/up", "/api/publish"):
+            u, kch = self._auth()
             if not u:
                 return self._json({"error": "Потрібно увійти (або вказати ключ)"}, 401)
+            cid = parse_qs(p.query).get("id", [""])[0]
             try:
-                if p.path == "/api/key/reset":
-                    self._json({"key": yt.reset_key(u["id"])})
-                elif p.path == "/api/disconnect":
-                    yt.forget(u["id"]); self._json({"ok": True})
+                if p.path == "/api/channel/reset":
+                    self._json({"key": yt.reset_channel_key(cid, u["id"])})
+                elif p.path == "/api/channel/delete":
+                    yt.delete_channel(cid, u["id"]); self._json({"ok": True})
                 elif p.path == "/api/up":
                     self._chunk(p, u)
                 else:
-                    self._publish(p, u)
+                    self._publish(p, u, kch)
             except Exception as e:
                 self._json({"error": str(e)[:300]}, 500)
         else:
@@ -228,14 +348,23 @@ class H(BaseHTTPRequestHandler):
             return self._json({"error": "Файл завеликий (макс. 2 ГБ)"}, 400)
         self._json({"ok": True})
 
-    def _publish(self, p, u):
+    def _publish(self, p, u, kch):
         q = {k: v[0] for k, v in parse_qs(p.query).items()}
         uid = q.get("up", "")
         src = os.path.join(tempfile.gettempdir(), "fvup_" + uid, "in.bin")
         if not re.fullmatch(r"[0-9a-f]{32}", uid) or not os.path.exists(src):
             return self._json({"error": "Файл не завантажено, спробуйте ще раз"}, 400)
-        if not u["refresh_token"]:
-            return self._json({"error": "YouTube не підключено. Натисніть «Підключити YouTube»"}, 400)
+        ch = kch or yt.channel(q.get("channel", ""), u["id"])
+        if not ch:
+            chs = yt.channels(u["id"])
+            ch = chs[0] if len(chs) == 1 else None
+        if not ch:
+            return self._json({"error": "Оберіть канал для завантаження"}, 400)
+        if not ch["refresh_token"]:
+            return self._json({"error": f"Канал «{ch['label']}» не підключено. Натисніть «Підключити знову»"}, 400)
+        thumb = q.get("thumb", "")
+        if thumb and not re.fullmatch(r"[0-9a-f]{32}", thumb):
+            thumb = ""
         title = q.get("title", "").strip()
         if not title:
             return self._json({"error": "Вкажіть заголовок"}, 400)
@@ -243,23 +372,34 @@ class H(BaseHTTPRequestHandler):
             if time.time() - j["t"] > 3600:
                 JOBS.pop(k, None)
         jid = uuid.uuid4().hex
-        j = JOBS[jid] = {"uid": u["id"], "status": "work", "error": "", "video": "", "progress": 0, "t": time.time()}
+        j = JOBS[jid] = {"uid": u["id"], "status": "work", "error": "", "video": "", "progress": 0, "warn": "", "t": time.time()}
         def task():
             try:
-                tok = yt.access_token(u)
+                tok = yt.access_token(ch)
                 def prog(x): j["progress"] = round(x, 3)
                 j["video"] = yt.upload(src, tok, title, q.get("description", ""), q.get("privacy", "private"),
                                        q.get("publishAt", ""), prog)
+                if thumb:
+                    tp = os.path.join(tempfile.gettempdir(), "fvup_" + thumb, "in.bin")
+                    try:
+                        if not os.path.exists(tp):
+                            raise RuntimeError("файл превʼю не знайдено")
+                        yt.set_thumbnail(j["video"], tok, open(tp, "rb").read())
+                    except Exception as e:
+                        j["warn"] = "Відео завантажено, але превʼю не встановлено: " + str(e)[:200]
                 j["status"] = "done"
             except Exception as e:
                 j["status"], j["error"] = "error", str(e)[:300]
             finally:
                 shutil.rmtree(os.path.dirname(src), ignore_errors=True)
+                if thumb:
+                    shutil.rmtree(os.path.join(tempfile.gettempdir(), "fvup_" + thumb), ignore_errors=True)
                 j["t"] = time.time()
         threading.Thread(target=task, daemon=True).start()
         self._json({"job": jid})
 
 if __name__ == "__main__":
     yt.init_db()
-    print("FreeVoice: http://localhost:8000")
+    threading.Thread(target=_bg_refresh, daemon=True).start()
+    print("Hivecast: http://localhost:8000")
     ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("PORT", 8000))), H).serve_forever()
