@@ -9,6 +9,29 @@ const dayLabel = d => new Date(d * 86400000).toLocaleDateString('uk', {day: 'num
 const ago = t => { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 1 ? 'щойно' : m < 60 ? m + ' хв тому' : m < 1440 ? Math.round(m / 60) + ' год тому' : Math.round(m / 1440) + ' дн тому'; };
 
 let ME = {enabled: false, user: null};
+const isOK = () => !!(ME.user && ME.user.status === 'approved');
+function setPend() { const b = $('pend'); if (!b) return; const n = (ME.user && ME.user.pending) || 0; b.hidden = !n; b.textContent = n; }
+let gatePoll = null;
+function renderGate() {
+  clearInterval(gatePoll);
+  const u = ME.user;
+  let box;
+  if (!u) box = ME.enabled
+    ? `<a class="btn primary big" href="/auth/login">🔑 Отримати доступ</a><p class="hint">Увійдіть через Google — заявку отримає власник студії. Після схвалення відкриються всі функції.</p>`
+    : `<p class="hint">Вхід через Google ще не налаштовано на сервері.</p>`;
+  else if (u.status === 'blocked') box = `<div class="gstate bad">⛔ Доступ закрито</div><p class="hint">Власник студії закрив доступ для <b>${esc(u.email)}</b>.</p><button class="btn" id="gout">Вийти</button>`;
+  else box = `<div class="gstate">⏳ Заявку надіслано</div><p class="hint">Ви увійшли як <b>${esc(u.email)}</b>. Власник студії скоро її розгляне — ця сторінка відкриється сама, щойно доступ буде надано.</p>
+    <textarea class="field" id="gnote" maxlength="300" rows="2" placeholder="Напишіть кілька слів: хто ви і навіщо вам доступ (необов'язково)"></textarea>
+    <div class="btns" style="justify-content:center"><button class="btn primary" id="gsend">Надіслати повідомлення</button><button class="btn" id="gout">Вийти</button></div>`;
+  $('gate').innerHTML = `<div class="gwrap"><div class="gcard"><div class="glogo">${document.querySelector('.logo svg').outerHTML}<span>Hive<em>cast</em></span></div>
+    <h1>Закрита <span>YouTube-студія</span> для творців</h1>
+    <p class="gsub">Аналітика будь-якого каналу, рейтинг спільноти, чат авторів, озвучка тексту й завантаження відео — усе в одному місці. Доступ лише за запрошенням.</p>
+    <div class="gfeat">${['🔍 Аналітика каналів', '♛ Топ каналів', '✉ Чат творців', '🎙 Озвучка', '⬆ Завантаження в YouTube'].map(f => `<span>${f}</span>`).join('')}</div>
+    <div class="gbox">${box}</div><div class="gfoot"><a href="/privacy">Політика конфіденційності</a></div></div></div>`;
+  if ($('gout')) $('gout').onclick = async () => { await fetch('/auth/logout', {method: 'POST'}); await loadMe(); };
+  if ($('gsend')) $('gsend').onclick = async () => { try { await api('/api/access/note', {method: 'POST', body: JSON.stringify({text: $('gnote').value})}); toast('Повідомлення надіслано'); } catch (e) { toast(e.message); } };
+  if (u && u.status === 'pending') gatePoll = setInterval(async () => { try { const d = await api('/api/me'); if (d.user && d.user.status === 'approved') location.reload(); } catch (e) {} }, 15000);
+}
 let STATS = null, STATS_T = 0, STATS_BUSY = false, busyTries = 0;
 let cleanup = null;
 let toastT;
@@ -29,6 +52,10 @@ function av(name, thumb, cls = '') {
 /* ---------- дані ---------- */
 async function loadMe() {
   try { ME = await api('/api/me'); } catch (e) {}
+  const ok = isOK();
+  document.querySelector('.shell').hidden = !ok; $('gate').hidden = ok;
+  if (!ok) { renderGate(); return; }
+  $('nav-admin').hidden = !ME.user.admin; setPend();
   const u = ME.user, box = $('me');
   if (u) {
     const name = u.email.split('@')[0];
@@ -37,7 +64,7 @@ async function loadMe() {
     $('top-r').innerHTML = '';
   } else {
     box.innerHTML = ME.enabled
-      ? `<a class="btn primary" style="width:100%" href="/auth/login">Увійти через Google</a><p class="hint" style="margin:8px 4px 0;font-size:12px">Потрібно для статистики, чату й завантаження в YouTube. Безкоштовна озвучка працює без входу.</p>`
+      ? `<a class="btn primary" style="width:100%" href="/auth/login">Увійти через Google</a><p class="hint" style="margin:8px 4px 0;font-size:12px">Потрібно для статистики, чату й завантаження в YouTube. </p>`
       : `<p class="hint" style="font-size:12px">Вхід через Google ще не налаштовано на сервері.</p>`;
     $('top-r').innerHTML = '';
   }
@@ -222,6 +249,23 @@ const VIEWS = {
   }},
 
   analytics: {title: 'Аналітика каналів', render: v => mountAnalytics(v)},
+
+  admin: {title: 'Доступ до сайту', async render(v) {
+    if (!ME.user.admin) return v.innerHTML = '<section class="card"><div class="empty"><b>Лише для власника</b></div></section>';
+    const draw = async () => {
+      const us = (await api('/api/admin/users')).users;
+      const grp = (st, title, hint) => { const a = us.filter(u => (u.admin ? 'approved' : u.status) === st); return `<section class="card"><div class="pad" style="padding-bottom:6px"><div class="sec-h"><h2>${title} <span class="muted">${a.length}</span></h2></div>${hint && !a.length ? `<p class="hint">${hint}</p>` : ''}</div>${a.map(u => `<div class="urow" data-id="${esc(u.id)}">${av(u.email)}<div class="ut"><b>${esc(u.email)}${u.admin ? ' <span class="pill ok">власник</span>' : ''}</b><small>${new Date(u.at * 1000).toLocaleDateString('uk')} · каналів: ${u.channels}</small>${u.note ? `<p class="note">«${esc(u.note)}»</p>` : ''}</div>
+        <div class="btns">${u.admin ? '' : (st === 'pending' ? '<button class="btn primary sm" data-a="approve">✅ Дозволити</button><button class="btn sm danger" data-a="block">✖ Відхилити</button>' : st === 'approved' ? '<button class="btn sm danger" data-a="block">Закрити доступ</button>' : '<button class="btn sm" data-a="approve">Відновити</button>') + '<button class="btn sm danger" data-a="delete" title="Видалити назавжди">🗑</button>'}</div></div>`).join('')}</section>`; };
+      v.innerHTML = `<p class="hint">Люди натискають «Отримати доступ», входять через Google, і їхня заявка зʼявляється тут. Доки ви не натиснете «Дозволити», вони нічого на сайті не бачать.</p>` +
+        grp('pending', '⏳ Нові заявки', 'Нових заявок немає.') + grp('approved', '✅ Мають доступ') + grp('blocked', '⛔ Доступ закрито');
+      v.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => {
+        const id = b.closest('[data-id]').dataset.id, a = b.dataset.a;
+        if (a === 'delete' && !confirm('Видалити користувача, його канали та ключі назавжди?')) return;
+        try { await api(`/api/admin/user?id=${encodeURIComponent(id)}&action=${a}`, {method: 'POST'}); const d = await api('/api/me'); ME.user.pending = d.user.pending; setPend(); toast('Готово'); draw(); } catch (e) { toast(e.message); }
+      });
+    };
+    await draw();
+  }},
 
   voice: {title: 'Озвучка тексту', render: v => mountVoice(v)},
   upload: {title: 'Завантаження в YouTube', render: v => mountUpload(v)},
@@ -408,6 +452,7 @@ function mountUpload(v) {
 /* ---------- роутер ---------- */
 const curView = () => { const k = (location.hash.match(/^#\/(\w+)/) || [])[1]; return VIEWS[k] ? k : 'overview'; };
 async function route() {
+  if (!isOK()) return;
   if (cleanup) { try { cleanup(); } catch (e) {} cleanup = null; }
   const k = curView(), view = $('view');
   view.classList.remove('chatmode'); view.innerHTML = '';
@@ -420,6 +465,7 @@ async function route() {
   if (k === 'chat') { startChatLoop(); }
 }
 addEventListener('hashchange', route);
+setInterval(async () => { if (isOK() && ME.user.admin) { try { const d = await api('/api/me'); ME.user.pending = d.user.pending; setPend(); } catch (e) {} } }, 60000);
 $('view').addEventListener('click', e => {
   const r = e.target.closest('.clk'); if (!r || e.target.closest('a')) return;
   const box = r.nextElementSibling, open = box.hidden;

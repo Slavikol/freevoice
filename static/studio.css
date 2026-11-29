@@ -308,3 +308,23 @@ h3.sub{margin:14px 0 4px;font-size:14px;color:#cfcfcf}
 @media(max-width:860px){.lrow.an{grid-template-columns:80px 1fr 80px}.lrow.an .dim{display:none}.lrow.an img{width:80px;height:45px}.searchbar{flex-direction:column}.ch-id{flex-direction:column;align-items:flex-start}}
 
 .kpis.wide{grid-template-columns:repeat(auto-fit,minmax(250px,1fr))}
+
+[hidden]{display:none!important}
+/* ---- екран доступу ---- */
+#gate{position:fixed;inset:0;overflow-y:auto;z-index:100;background:var(--hex) center top/56px 100px,radial-gradient(900px 600px at 50% -10%,rgba(255,200,0,.2),transparent 70%),#070707}
+.gwrap{min-height:100%;display:grid;place-items:center;padding:30px 16px}
+.gcard{max-width:720px;width:100%;text-align:center;display:flex;flex-direction:column;align-items:center;gap:18px}
+.glogo{display:flex;align-items:center;gap:12px;font-weight:800;font-size:30px;letter-spacing:-.02em}
+.glogo svg{width:54px;height:54px;filter:drop-shadow(0 6px 20px rgba(255,184,0,.4))}.glogo em{color:var(--y);font-style:normal}
+.gcard h1{font-size:clamp(32px,6vw,56px);line-height:1.05;margin:6px 0 0;letter-spacing:-.04em;font-weight:900}
+.gcard h1 span{background:linear-gradient(90deg,var(--y),var(--y2));-webkit-background-clip:text;background-clip:text;color:transparent}
+.gsub{color:#b5b5b5;font-size:17px;max-width:560px;margin:0}
+.gfeat{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.gfeat span{border:1px solid var(--line);background:rgba(20,20,20,.8);border-radius:99px;padding:7px 15px;font-size:13.5px;font-weight:600;color:#ddd}
+.gbox{width:100%;max-width:520px;background:linear-gradient(160deg,rgba(32,28,10,.9),rgba(16,16,16,.95));border:1px solid rgba(255,214,10,.3);border-radius:22px;padding:26px 24px;display:flex;flex-direction:column;gap:14px;align-items:center;box-shadow:0 24px 70px rgba(0,0,0,.55),0 0 60px rgba(255,200,0,.08)}
+.btn.big{padding:15px 38px;font-size:17px}
+.gstate{font-size:22px;font-weight:800;color:var(--y)}.gstate.bad{color:var(--bad)}
+.gfoot{font-size:13px;color:var(--muted)}.gfoot a{color:var(--muted)}
+.urow{display:flex;gap:14px;align-items:center;padding:14px 22px;border-top:1px solid var(--line);flex-wrap:wrap}
+.urow .ut{flex:1;min-width:200px}.urow .ut b{display:block;overflow-wrap:anywhere}.urow small{color:var(--muted)}
+.urow .note{margin:4px 0 0;font-size:13.5px;color:#cfcfcf;font-style:italic}

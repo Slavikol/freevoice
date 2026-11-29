@@ -8,6 +8,7 @@ CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "")
 CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "")
 BASE_URL = os.environ.get("BASE_URL", "http://localhost:8000").rstrip("/")
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
+ADMINS = {e.strip().lower() for e in os.environ.get("ADMIN_EMAILS", "").split(",") if e.strip()}
 SCOPES = "openid email https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"
 CHUNK = 8 * 1024 * 1024  # кратне 256 КБ, як вимагає YouTube
 
@@ -72,6 +73,18 @@ def init_db():
             db("ALTER TABLE channels ADD COLUMN " + col)
         except Exception:
             pass  # колонка вже існує
+    for col in ("status TEXT DEFAULT 'approved'", "is_admin INTEGER DEFAULT 0", "note TEXT DEFAULT ''", "requested BIGINT DEFAULT 0"):
+        try:
+            db("ALTER TABLE users ADD COLUMN " + col)  # наявні користувачі лишаються зі статусом approved
+        except Exception:
+            pass
+    if ADMINS:
+        for em in ADMINS:
+            db("UPDATE users SET is_admin=1, status='approved' WHERE lower(email)=?", (em,))
+    elif not db("SELECT id FROM users WHERE is_admin=1"):  # адміна немає: власником стає найстаріший користувач
+        old = db("SELECT id FROM users ORDER BY created LIMIT 1")
+        if old:
+            db("UPDATE users SET is_admin=1, status='approved' WHERE id=?", (old[0][0],))
     db("CREATE TABLE IF NOT EXISTS snaps(channel_id TEXT, t BIGINT, subs BIGINT, views BIGINT, videos BIGINT, vids TEXT, PRIMARY KEY(channel_id, t))")
     db("CREATE TABLE IF NOT EXISTS watch(user_id TEXT, channel_id TEXT, title TEXT, thumb TEXT, added BIGINT, PRIMARY KEY(user_id, channel_id))")
     # міграція: старий єдиний ключ користувача стає першим каналом
@@ -119,9 +132,12 @@ def delete_channel(cid, uid):
 def forget_channel(cid):
     db("UPDATE channels SET refresh_token='' WHERE id=?", (cid,))
 
+def _u(r):
+    return {"id": r[0], "email": r[1], "status": r[2] or "approved", "admin": bool(r[3])}
+
 def user_by_id(uid):
-    r = db("SELECT id,email FROM users WHERE id=?", (uid,))
-    return {"id": r[0][0], "email": r[0][1]} if r else None
+    r = db("SELECT id,email,status,is_admin FROM users WHERE id=?", (uid,))
+    return _u(r[0]) if r else None
 
 _sess = {}
 
@@ -137,18 +153,51 @@ def user_by_session(tok):
     return u
 
 def _user_by_session(tok):
-    r = db("SELECT u.id,u.email FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.created>?",
+    r = db("SELECT u.id,u.email,u.status,u.is_admin FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.created>?",
            (tok, int(time.time()) - 30 * 86400))
-    return {"id": r[0][0], "email": r[0][1]} if r else None
+    return _u(r[0]) if r else None
 
 def upsert_user(info):
-    uid = info["id"]
+    """Вхід через Google. Новий користувач отримує статус pending, доки власник не відкриє доступ."""
+    uid, em = info["id"], info["email"]
+    is_adm = em.lower() in ADMINS
     if db("SELECT id FROM users WHERE id=?", (uid,)):
-        db("UPDATE users SET email=? WHERE id=?", (info["email"], uid))
+        db("UPDATE users SET email=? WHERE id=?", (em, uid))
+        if is_adm:
+            db("UPDATE users SET is_admin=1, status='approved' WHERE id=?", (uid,))
     else:
-        db("INSERT INTO users(id,email,refresh_token,api_key,created) VALUES(?,?,?,?,?)",
-           (uid, info["email"], "", "", int(time.time())))
+        first = not ADMINS and not db("SELECT id FROM users WHERE is_admin=1")  # перша установка: власник — той, хто зайшов першим
+        adm = is_adm or first
+        db("INSERT INTO users(id,email,refresh_token,api_key,created,status,is_admin,note,requested) VALUES(?,?,?,?,?,?,?,?,?)",
+           (uid, em, "", "", int(time.time()), "approved" if adm else "pending", 1 if adm else 0, "", int(time.time())))
+    _sess.clear()
     return uid
+
+# ---------- доступ (адмінка) ----------
+def list_users():
+    rows = db("SELECT u.id,u.email,u.status,u.is_admin,u.note,u.requested,u.created,"
+              "(SELECT COUNT(*) FROM channels c WHERE c.user_id=u.id) FROM users u ORDER BY u.requested DESC, u.created DESC")
+    return [{"id": r[0], "email": r[1], "status": r[2] or "approved", "admin": bool(r[3]), "note": r[4] or "",
+             "at": r[5] or r[6] or 0, "channels": r[7]} for r in rows]
+
+def pending_count():
+    return db("SELECT COUNT(*) FROM users WHERE status='pending'")[0][0]
+
+def set_status(uid, status):
+    db("UPDATE users SET status=? WHERE id=?", (status, uid))
+    if status != "approved":
+        db("DELETE FROM sessions WHERE user_id=?", (uid,))
+    _sess.clear()
+
+def delete_user(uid):
+    for t in ("sessions", "watch"):
+        db(f"DELETE FROM {t} WHERE user_id=?", (uid,))
+    db("DELETE FROM channels WHERE user_id=?", (uid,))
+    db("DELETE FROM users WHERE id=?", (uid,))
+    _sess.clear()
+
+def set_note(uid, text):
+    db("UPDATE users SET note=? WHERE id=?", (text[:300], uid))
 
 def new_session(uid):
     tok = secrets.token_urlsafe(32)

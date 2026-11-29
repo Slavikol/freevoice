@@ -174,8 +174,19 @@ class H(BaseHTTPRequestHandler):
     def _user(self):
         return self._auth()[0]
 
+    def _gate(self, p):
+        """Усе під /api/ (крім /api/me) — лише для користувачів зі схваленим доступом (сесія або ключ каналу)."""
+        if p.path.startswith("/api/") and p.path not in ("/api/me", "/api/access/note"):
+            u = self._user()
+            if not u or u["status"] != "approved":
+                self._json({"error": "Потрібен доступ", "access": (u["status"] if u else "login")}, 403 if u else 401)
+                return False
+        return True
+
     def do_GET(self):
         p = urlparse(self.path)
+        if not self._gate(p):
+            return
         if p.path == "/api/voices":
             self._send(200, json.dumps(asyncio.run(get_voices())).encode(), "application/json")
         elif p.path == "/privacy":
@@ -225,11 +236,13 @@ class H(BaseHTTPRequestHandler):
                 self._redirect("/?yt=error")
         elif p.path == "/api/me":
             u, ch = self._auth()
-            chs = [ch] if ch else (yt.channels(u["id"]) if u else [])
+            ok = bool(u and u["status"] == "approved")
+            chs = ([ch] if ch else (yt.channels(u["id"]) if u else [])) if ok else []
             self._json({"enabled": yt.enabled(),
-                        "user": ({"email": u["email"], "channels": [
-                            {"id": c["id"], "label": c["label"], "key": c["api_key"], "connected": bool(c["refresh_token"]), "google": c.get("google_email", "")}
-                            for c in chs]} if u else None)})
+                        "user": ({"email": u["email"], "status": u["status"], "admin": u["admin"],
+                                  "pending": yt.pending_count() if (ok and u["admin"]) else 0,
+                                  "channels": [{"id": c["id"], "label": c["label"], "key": c["api_key"], "connected": bool(c["refresh_token"]),
+                                                "google": c.get("google_email", "")} for c in chs]} if u else None)})
         elif p.path == "/api/job":
             u = self._user()
             j = JOBS.get(parse_qs(p.query).get("id", [""])[0])
@@ -238,6 +251,11 @@ class H(BaseHTTPRequestHandler):
             self._json({k: j[k] for k in ("status", "error", "video", "progress", "warn")})
         elif p.path == "/demo" and os.environ.get("FV_DEMO") == "1":
             self._redirect("/#/overview", [self._setcookie("fv_s", open(os.path.join(ROOT, ".demo_token")).read().strip(), 86400)])
+        elif p.path == "/api/admin/users":
+            u = self._user()
+            if not u or not u["admin"]:
+                return self._json({"error": "Лише для власника"}, 403)
+            self._json({"users": yt.list_users()})
         elif p.path in ("/api/ch/search", "/api/ch/analyze", "/api/ch/watchlist"):
             u = yt.user_by_session(self._cookie("fv_s"))
             if not u:
@@ -307,6 +325,17 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         p = urlparse(self.path)
+        if p.path == "/api/access/note":
+            u = self._user()
+            if not u:
+                return self._json({"error": "login"}, 401)
+            try:
+                yt.set_note(u["id"], " ".join(str(json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0)))).get("text", "")).split()))
+                return self._json({"ok": True})
+            except Exception:
+                return self._json({"error": "bad request"}, 400)
+        if not self._gate(p):
+            return
         if p.path == "/api/tts":
             try:
                 d = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -332,6 +361,24 @@ class H(BaseHTTPRequestHandler):
                 return self._json({"error": "Не так швидко"}, 429)
             CHAT_LAST[u["id"]] = time.time()
             self._json({"id": yt.post_message(u, text)})
+        elif p.path == "/api/admin/user":
+            u = self._user()
+            if not u or not u["admin"]:
+                return self._json({"error": "Лише для власника"}, 403)
+            q = {k: v[0] for k, v in parse_qs(p.query).items()}
+            tid, act = q.get("id", ""), q.get("action", "")
+            if tid == u["id"]:
+                return self._json({"error": "Це ваш акаунт"}, 400)
+            tgt = yt.user_by_id(tid)
+            if not tgt or tgt["admin"]:
+                return self._json({"error": "Користувача не знайдено"}, 404)
+            if act in ("approve", "block", "pending"):
+                yt.set_status(tid, {"approve": "approved", "block": "blocked", "pending": "pending"}[act])
+            elif act == "delete":
+                yt.delete_user(tid)
+            else:
+                return self._json({"error": "bad action"}, 400)
+            self._json({"ok": True})
         elif p.path == "/api/ch/watch":
             u = yt.user_by_session(self._cookie("fv_s"))
             if not u:

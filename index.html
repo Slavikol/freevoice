@@ -9,7 +9,8 @@
 <link rel="stylesheet" href="/static/studio.css">
 </head>
 <body>
-<div class="shell">
+<div id="gate" hidden></div>
+<div class="shell" hidden>
 
   <aside class="side" id="side">
     <a class="logo" href="#/overview">
@@ -27,6 +28,7 @@
       <a href="#/voice" data-v="voice"><i>🎙</i>Озвучка</a>
       <a href="#/upload" data-v="upload"><i>⬆</i>Завантаження</a>
       <a href="#/channels" data-v="channels"><i>▶</i>Мої канали</a>
+      <a href="#/admin" data-v="admin" id="nav-admin" hidden><i>🛡</i>Доступ<b class="dot" id="pend" hidden>0</b></a>
     </nav>
     <div class="tagline"><b>Hivecast</b> — студія, де творці каналів ростуть разом: аналітика будь-яких каналів, рейтинг, чат і інструменти.</div>
     <div class="me" id="me"></div>
