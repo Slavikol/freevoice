@@ -29,7 +29,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 STATIC = {"/static/studio.css": ("static/studio.css", "text/css; charset=utf-8"),
           "/static/app.js": ("static/app.js", "application/javascript; charset=utf-8")}
 CHAT_LAST, REFRESH_LAST, RUNNING = {}, {}, set()
-CACHE = {}
+CACHE, RATE = {}, {}
 
 def cached(key, fn):
     """Публічні відповіді кешуємо в памʼяті: fn() -> (значення, ttl_сек). Менше запитів до бази Render."""
@@ -41,18 +41,25 @@ def cached(key, fn):
     return v
 
 def _bg_refresh():
-    """Раз на 30 хв оновлює статистику каналів, старіших за 6 годин (для свіжого рейтингу)."""
+    """Кожні 10 хв: знімки каналів у стеженні (раз на ~годину), статистика каналів користувачів (раз на 6 год), чистка старих знімків."""
+    n = 0
     while True:
-        time.sleep(1800)
+        time.sleep(600)
+        n += 1
         try:
-            for ch in yt.stale_channels(None, 6 * 3600):
-                yt.refresh_stats(ch)
-            if yt.trends_stale():
-                yt.refresh_trends()
+            for cid in yt.watched_channel_ids():
+                if time.time() - yt.last_snap_time(cid) > 3300:
+                    try:
+                        yt.light_snapshot(cid)
+                    except Exception as e:
+                        print("snapshot", cid, e)
+            if n % 3 == 0:
+                for ch in yt.stale_channels(None, 6 * 3600):
+                    yt.refresh_stats(ch)
+            if n % 144 == 0:
+                yt.prune_snaps()
         except Exception as e:
             print("bg refresh:", e)
-_voices = None
-ALLOWED = {"en-US", "de-DE", "fr-FR", "es-ES"}
 
 CURATED = {
     "en-US": ["AvaMultilingual", "EmmaMultilingual", "BrianMultilingual", "Jenny", "Guy", "Aria"],
@@ -231,16 +238,29 @@ class H(BaseHTTPRequestHandler):
             self._json({k: j[k] for k in ("status", "error", "video", "progress", "warn")})
         elif p.path == "/demo" and os.environ.get("FV_DEMO") == "1":
             self._redirect("/#/overview", [self._setcookie("fv_s", open(os.path.join(ROOT, ".demo_token")).read().strip(), 86400)])
-        elif p.path == "/api/trends":
+        elif p.path in ("/api/ch/search", "/api/ch/analyze", "/api/ch/watchlist"):
+            u = yt.user_by_session(self._cookie("fv_s"))
+            if not u:
+                return self._json({"error": "Увійдіть, щоб користуватись аналітикою"}, 401)
             q = {k: v[0] for k, v in parse_qs(p.query).items()}
-            def build():
-                running = yt.TREND_LOCK.locked()
-                if not running and yt.trends_stale():
-                    threading.Thread(target=yt.refresh_trends, daemon=True).start(); running = True
-                d = yt.get_trends(q.get("region", "all"), q.get("sort", "views"), q.get("theme", ""))
-                d["refreshing"] = running
-                return d, (4 if running or not d["items"] else 45)
-            self._json(cached(("tr", q.get("region", "all"), q.get("sort", "views"), q.get("theme", "")), build))
+            try:
+                if p.path == "/api/ch/watchlist":
+                    return self._json({"items": yt.watch_list(u["id"])})
+                lim = RATE.setdefault(u["id"], [])
+                lim[:] = [t for t in lim if time.time() - t < 3600]
+                if len(lim) >= 60:
+                    return self._json({"error": "Забагато запитів за годину, спробуйте пізніше"}, 429)
+                lim.append(time.time())
+                if p.path == "/api/ch/search":
+                    return self._json({"results": yt.find_channels(q.get("q", ""))})
+                cid = q.get("id", "")
+                if not re.fullmatch(r"UC[\w-]{22}", cid):
+                    return self._json({"error": "Некоректний ID каналу"}, 400)
+                d = yt.analyze(cid, force=bool(q.get("force")) and time.time() - (yt._CORE.get(cid) or {"fetched": 0})["fetched"] > 300)
+                d["watching"] = cid in yt.watch_ids(u["id"])
+                self._json(d)
+            except RuntimeError as e:
+                self._json({"error": str(e)[:300]}, 502)
         elif p.path == "/api/stats":
             u = yt.user_by_session(self._cookie("fv_s"))
             if not u:
@@ -312,6 +332,22 @@ class H(BaseHTTPRequestHandler):
                 return self._json({"error": "Не так швидко"}, 429)
             CHAT_LAST[u["id"]] = time.time()
             self._json({"id": yt.post_message(u, text)})
+        elif p.path == "/api/ch/watch":
+            u = yt.user_by_session(self._cookie("fv_s"))
+            if not u:
+                return self._json({"error": "login"}, 401)
+            q = {k: v[0] for k, v in parse_qs(p.query).items()}
+            cid = q.get("id", "")
+            core = yt._CORE.get(cid)
+            if not re.fullmatch(r"UC[\w-]{22}", cid) or not core:
+                return self._json({"error": "Спочатку відкрийте аналітику каналу"}, 400)
+            try:
+                yt.watch_set(u["id"], core["channel"], q.get("v") == "1")
+                if q.get("v") == "1":
+                    yt.store_snapshot(core, min_gap=600)
+                self._json({"ok": True})
+            except RuntimeError as e:
+                self._json({"error": str(e)}, 400)
         elif p.path in ("/api/stats/refresh", "/api/channel/public", "/api/channel/rename"):
             u = yt.user_by_session(self._cookie("fv_s"))
             if not u:

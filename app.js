@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const nf = new Intl.NumberFormat('uk');
 const cf = new Intl.NumberFormat('uk', {notation: 'compact', maximumFractionDigits: 1});
-const fmt = n => n >= 10000 ? cf.format(n) : nf.format(n);
+const fmt = n => n >= 10000 ? cf.format(n) : nf.format(Math.round(n));
 const hhmm = t => new Date(t * 1000).toLocaleTimeString('uk', {hour: '2-digit', minute: '2-digit'});
 const dayLabel = d => new Date(d * 86400000).toLocaleDateString('uk', {day: 'numeric', month: 'short'});
 const ago = t => { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 1 ? 'щойно' : m < 60 ? m + ' хв тому' : m < 1440 ? Math.round(m / 60) + ' год тому' : Math.round(m / 1440) + ' дн тому'; };
@@ -19,7 +19,6 @@ async function api(url, opt) {
   if (!r.ok) throw Object.assign(new Error(d.error || 'Помилка ' + r.status), {status: r.status});
   return d;
 }
-const THEME_NAMES = {horror: 'Жахи', story: 'Історії', cartoon: 'Мультики', facts: 'Факти', kids: 'Дітям', motivation: 'Мотивація', tools: 'ШІ-інструменти', music: 'Музика'};
 const COLORS = ['#ffd60a', '#ffb800', '#7ee0a0', '#7cc4ff', '#ff9bd0', '#c4a2ff', '#ff8f6b'];
 function av(name, thumb, cls = '') {
   if (thumb) return `<div class="avatar ${cls}" style="background-image:url('${esc(thumb)}')"></div>`;
@@ -68,7 +67,7 @@ const dHtml = d => d === null ? '<span class="d">накопичуємо дані
 function kpi(label, val, d, hot) { return `<div class="kpi ${hot ? 'hot' : ''}"><small>${label}</small><b>${val}</b>${d === undefined ? '' : dHtml(d)}</div>`; }
 
 /* ---------- графік ---------- */
-function chart(el, pts, unit) {
+function chart(el, pts, unit, lab = dayLabel) {
   if (!pts.length) { el.innerHTML = '<div class="empty" style="padding:30px"><b>Поки немає даних</b>Графік зʼявиться після першого оновлення статистики.</div>'; return; }
   const W = 640, H = 220, L = 46, R = 14, T = 14, B = 26;
   let min = Math.min(...pts.map(p => p.v)), max = Math.max(...pts.map(p => p.v));
@@ -83,7 +82,7 @@ function chart(el, pts, unit) {
   const gid = 'g' + Math.random().toString(36).slice(2, 7);
   el.innerHTML = `<svg class="ch" viewBox="0 0 ${W} ${H}"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd60a" stop-opacity=".35"/><stop offset="1" stop-color="#ffd60a" stop-opacity="0"/></linearGradient></defs>${g}
     <path d="${area}" fill="url(#${gid})"/><path d="${line}" fill="none" stroke="#ffd60a" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
-    <text x="${L}" y="${H - 6}">${dayLabel(pts[0].day)}</text><text x="${W - R}" y="${H - 6}" text-anchor="end">${dayLabel(pts[pts.length - 1].day)}</text>
+    <text x="${L}" y="${H - 6}">${lab(pts[0].day)}</text><text x="${W - R}" y="${H - 6}" text-anchor="end">${lab(pts[pts.length - 1].day)}</text>
     <line id="cl" y1="${T}" y2="${H - B}" stroke="#ffd60a" stroke-opacity=".4" style="display:none"/><circle id="cd" r="5" fill="#ffd60a" stroke="#000" stroke-width="2" ${pts.length === 1 ? `cx="${x(0)}" cy="${y(pts[0].v)}"` : 'style="display:none"'}/>
     <rect x="${L}" y="0" width="${W - L - R}" height="${H}" fill="transparent" id="ch-hit"/></svg><div class="tip" id="tip" style="display:none"></div>`;
   const svg = el.querySelector('svg'), tip = el.querySelector('#tip');
@@ -93,7 +92,7 @@ function chart(el, pts, unit) {
     const cx = x(i), cy = y(pts[i].v);
     const cl = svg.querySelector('#cl'), cd = svg.querySelector('#cd');
     cl.style.display = cd.style.display = ''; cl.setAttribute('x1', cx); cl.setAttribute('x2', cx); cd.setAttribute('cx', cx); cd.setAttribute('cy', cy);
-    tip.style.display = ''; tip.innerHTML = `<b>${nf.format(pts[i].v)}</b> ${unit} · ${dayLabel(pts[i].day)}`;
+    tip.style.display = ''; tip.innerHTML = `<b>${nf.format(pts[i].v)}</b> ${unit} · ${lab(pts[i].day)}`;
     tip.style.left = (r.left - el.getBoundingClientRect().left + cx / W * r.width) + 'px'; tip.style.top = (r.top - el.getBoundingClientRect().top + cy / H * r.height) + 'px';
   };
   el.querySelector('#ch-hit').onmouseleave = () => { tip.style.display = 'none'; if (pts.length > 1) svg.querySelector('#cl').style.display = svg.querySelector('#cd').style.display = 'none'; };
@@ -130,7 +129,7 @@ const VIEWS = {
     const chs = st ? uniq(st) : [], u = ME.user, t = topD.totals;
     const name = u ? u.email.split('@')[0] : '';
     let h = `<section class="hero"><div><h2>${u ? `Привіт, <span>${esc(name)}</span> 👋` : 'Твій канал. <span>Твій рій.</span>'}</h2>
-      <p>${u ? 'Ваша аналітика, тренди, рейтинг спільноти й чат — усе в одному місці. Озвучка та завантаження відео — в інструментах.' : 'YouTube-студія для творців: аналітика каналу, тренди ШІ-відео в США, Франції, Німеччині та Іспанії, рейтинг спільноти, чат та безкоштовна озвучка. Підключіть канал і побачите, де ви серед інших.'}</p></div>
+      <p>${u ? 'Ваша аналітика, пошук чужих каналів, рейтинг спільноти й чат — усе в одному місці. Озвучка та завантаження відео — в інструментах.' : 'YouTube-студія для творців: аналітика каналу, аналітика будь-якого YouTube-каналу (перегляди по годинах, топ-відео, орієнтовний заробіток), рейтинг спільноти, чат та безкоштовна озвучка. Підключіть канал і побачите, де ви серед інших.'}</p></div>
       <div class="btns">${u ? '<a class="btn primary" href="#/voice">🎙 Нова озвучка</a><a class="btn" href="#/upload">⬆ Завантажити відео</a>' : (ME.enabled ? '<a class="btn primary" href="/auth/login">▶ Підключити YouTube</a>' : '') + '<a class="btn" href="#/voice">🎙 Спробувати озвучку</a>'}</div></section>`;
     if (chs.length) {
       const S = chs.reduce((a, c) => ({subs: a.subs + c.subs, views: a.views + c.views, videos: a.videos + c.videos}), {subs: 0, views: 0, videos: 0});
@@ -222,38 +221,7 @@ const VIEWS = {
     pollChat();
   }},
 
-  trends: {title: 'Тренди ШІ', async render(v) {
-    const FL = {US: '🇺🇸', FR: '🇫🇷', DE: '🇩🇪', ES: '🇪🇸'}, RN = {all: 'Усі 4 країни', US: 'США', FR: 'Франція', DE: 'Німеччина', ES: 'Іспанія'};
-    let region = 'all', sort = 'views', theme = '', timer = null;
-    const usd = n => n >= 100 ? '$' + nf.format(Math.round(n)) : '$' + n.toFixed(n < 10 ? 2 : 0);
-    const draw = async () => {
-      const d = await api(`/api/trends?region=${region}&sort=${sort}&theme=${theme}`);
-      clearTimeout(timer); if (d.refreshing && curView() === 'trends') timer = setTimeout(() => curView() === 'trends' && draw(), 6000);
-      const t = d.totals, maxV = Math.max(1, ...d.themes.map(x => x.views));
-      let h = `<div class="sec-h"><div class="tabs" id="rg">${Object.entries(RN).map(([k, n]) => `<button data-r="${k}" class="${k === region ? 'on' : ''}">${FL[k] || '🌍'} ${n}</button>`).join('')}</div>
-        <div class="tabs" id="so"><button data-s="views" class="${sort === 'views' ? 'on' : ''}">Найбільше переглядів</button><button data-s="speed" class="${sort === 'speed' ? 'on' : ''}">🔥 Найшвидше набирають</button></div></div>`;
-      if (d.err && !d.items.length) h += `<section class="card"><div class="empty"><b>Дані поки недоступні</b>${esc(d.err)}</div></section>`;
-      else if (!d.items.length) h += `<section class="card"><div class="empty"><b>${d.refreshing ? 'Збираємо тренди…' : 'Нових відео не знайдено'}</b>${d.refreshing ? 'Це займе кілька секунд, сторінка оновиться сама.' : 'Спробуйте іншу країну або тему.'}</div></section>`;
-      else {
-        h += `<div class="kpis">${kpi('Відео за 24 год', nf.format(t.videos))}${kpi('Перегляди разом', fmt(t.views), undefined, 1)}${kpi('Орієнт. заробіток', usd(t.est[0]) + '–' + usd(t.est[1]))}${kpi('Лідер за темою', d.themes[0] ? esc(d.themes[0].name) : '—')}</div>
-        <section class="card pad"><div class="sec-h"><h2>Теми, що набирають зараз</h2></div>
-          <div class="chips"><button class="chip ${theme === '' ? 'on' : ''}" data-t="">Усі теми</button>${d.themes.map(x => `<button class="chip ${theme === x.key ? 'on' : ''}" data-t="${x.key}">${esc(x.name)}<small>${x.count}</small></button>`).join('')}</div>
-          ${d.themes.slice(0, 6).map(x => `<div class="tbar"><span>${esc(x.name)}</span><i style="width:${Math.max(3, x.views / maxV * 100)}%"></i><span class="muted" style="text-align:right">${fmt(x.views)}</span></div>`).join('')}</section>
-        <section class="card"><div class="list"><div class="lrow head tr"><span>#</span><span>Відео</span><span class="v">Перегляди</span><span class="v">Перегл./год</span><span class="v hide-m">Орієнт. дохід</span></div>
-        ${d.items.map((i, n) => `<a class="lrow tr" href="https://www.youtube.com/watch?v=${esc(i.id)}" target="_blank" rel="noopener"><span class="n">${n + 1}</span>
-          <span class="vt"><img src="${esc(i.thumb)}" alt="" loading="lazy"><span style="min-width:0"><b>${esc(i.title)}</b><small>${FL[i.region]} ${esc(i.channel)} · ${i.age_h < 1 ? '<1' : Math.round(i.age_h)} год тому</small>
-          <span class="tag">${i.kind === 'short' ? 'Shorts' : 'Довге відео'}</span>${i.themes.filter(x => THEME_NAMES[x]).map(x => `<span class="tag t">${THEME_NAMES[x]}</span>`).join('')}</span></span>
-          <span class="v act">${fmt(i.views)}</span><span class="v dim">${fmt(i.speed)}</span><span class="v money hide-m">${usd(i.est[0])}–${usd(i.est[1])}</span></a>`).join('')}</div></section>
-        <p class="hint">Показано нові відео за останні 24 години з ШІ-тематикою (пошук за ключовими словами локальною мовою). «Орієнт. дохід» — лише приблизна оцінка за переглядами та типовим RPM країни, за умови що відео монетизоване: реальні доходи чужих каналів YouTube не показує. Оновлюється раз на 4 години${d.fetched ? ', востаннє ' + ago(d.fetched) : ''}.</p>`;
-      }
-      v.innerHTML = h;
-      v.querySelectorAll('#rg [data-r]').forEach(b => b.onclick = () => { region = b.dataset.r; draw(); });
-      v.querySelectorAll('#so [data-s]').forEach(b => b.onclick = () => { sort = b.dataset.s; draw(); });
-      v.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { theme = b.dataset.t; draw(); });
-    };
-    cleanup = () => clearTimeout(timer);
-    await draw();
-  }},
+  analytics: {title: 'Аналітика каналів', render: v => mountAnalytics(v)},
 
   voice: {title: 'Озвучка тексту', render: v => mountVoice(v)},
   upload: {title: 'Завантаження в YouTube', render: v => mountUpload(v)},
@@ -470,3 +438,137 @@ $('scrim').onclick = () => { $('side').classList.remove('open'); $('scrim').clas
   }
   route();
 })();
+
+/* ---------- Аналітика будь-якого каналу ---------- */
+const usd = n => n >= 100 ? '$' + nf.format(Math.round(n)) : '$' + n.toFixed(n < 10 ? 2 : 0);
+const range = e => usd(e[0]) + '–' + usd(e[1]);
+const MKT = {US: '🇺🇸 США', DE: '🇩🇪 Німеччина', FR: '🇫🇷 Франція', ES: '🇪🇸 Іспанія', OTHER: '🌍 Інше'};
+const CMAP = {US: 'US', DE: 'DE', AT: 'DE', CH: 'DE', FR: 'FR', BE: 'FR', ES: 'ES'};
+const WD = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'];
+const STOP = new Set('this that with from your have what when they will about into just more than then them been were their there which would could should video videos part official full'.split(' '));
+const hlab = d => new Date(d * 86400000).toLocaleString('uk', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
+const medianOf = a => { const s = [...a].sort((x, y) => x - y); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : 0; };
+
+function barChart(el, items, unit) {
+  if (!items.length) { el.innerHTML = '<div class="empty" style="padding:24px">Немає даних</div>'; return; }
+  const W = 640, H = 190, L = 40, B = 22, max = Math.max(1, ...items.map(i => i.v)), bw = (W - L) / items.length;
+  el.innerHTML = `<svg class="ch" viewBox="0 0 ${W} ${H}">` + [0, 1, 2, 3].map(i => { const yy = 8 + (1 - i / 3) * (H - B - 8); return `<line class="grid" x1="${L}" x2="${W}" y1="${yy}" y2="${yy}"/><text x="${L - 6}" y="${yy + 4}" text-anchor="end">${cf.format(Math.round(max * i / 3))}</text>`; }).join('') +
+    items.map((it, i) => { const h = it.v / max * (H - B - 8), x = L + i * bw + bw * .12; return `<rect x="${x}" y="${H - B - h}" width="${bw * .76}" height="${Math.max(1, h)}" rx="3" fill="${it.hot ? '#ffd60a' : '#a88700'}"><title>${esc(it.tip || '')}: ${nf.format(it.v)} ${unit}</title></rect>`; }).join('') +
+    `<text x="${L}" y="${H - 5}">${esc(items[0].label)}</text><text x="${W}" y="${H - 5}" text-anchor="end">${esc(items[items.length - 1].label)}</text></svg>`;
+}
+
+async function mountAnalytics(v) {
+  if (!ME.user) return v.innerHTML = loginCard('аналізувати будь-який канал YouTube');
+  const id = (location.hash.match(/^#\/analytics\/(UC[\w-]{22})/) || [])[1];
+  return id ? showChannel(v, id, false) : showSearch(v);
+}
+
+async function showSearch(v) {
+  v.innerHTML = `<section class="card pad"><div class="sec-h"><h2>🔍 Знайти будь-який канал YouTube</h2></div>
+    <form class="searchbar" id="sf"><input class="field" id="sq" placeholder="Назва каналу, @handle, посилання або ID (UC…)" autocomplete="off" autofocus><button class="btn primary" id="sb">Знайти</button></form>
+    <p class="hint">Покажемо перегляди, швидкість набору, найпопулярніші відео, орієнтовний заробіток і корисні інсайти. Пошук за <b>@handle</b> чи посиланням точніший за пошук за назвою.</p><div id="sres"></div></section>
+    <section id="wl"></section>`;
+  $('sf').onsubmit = async e => {
+    e.preventDefault(); const q = $('sq').value.trim(); if (!q) return;
+    $('sb').disabled = true; $('sres').innerHTML = '<div class="skel" style="height:70px"></div>';
+    try {
+      const r = (await api('/api/ch/search?q=' + encodeURIComponent(q))).results;
+      if (r.length === 1) { location.hash = '#/analytics/' + r[0].id; return; }
+      $('sres').innerHTML = r.length ? '<div class="reslist">' + r.map(c => chanCard(c)).join('') + '</div>' : '<div class="empty" style="padding:24px"><b>Нічого не знайдено</b>Спробуйте @handle або посилання на канал.</div>';
+    } catch (er) { $('sres').innerHTML = `<div class="empty" style="padding:24px"><b>Не вдалося</b>${esc(er.message)}</div>`; }
+    finally { $('sb').disabled = false; }
+  };
+  try {
+    const wl = (await api('/api/ch/watchlist')).items;
+    $('wl').innerHTML = wl.length ? `<section class="card pad"><div class="sec-h"><h2>👁 У стеженні</h2><span class="muted" style="font-size:13px">знімки статистики щогодини</span></div><div class="reslist">${wl.map(c => `<a class="rescard" href="#/analytics/${esc(c.id)}">${av(c.title, c.thumb)}<span class="rc-t"><b>${esc(c.title)}</b><small>${c.subs ? fmt(c.subs) + ' підписників' : 'очікує знімка'}</small></span><span class="rc-r">${c.d_views === null ? '<small>накопичуємо…</small>' : `<b class="up">+${fmt(c.d_views)}</b><small>переглядів за ${Math.round(c.d_hours)} год</small>`}</span></a>`).join('')}</div></section>` : '';
+  } catch (e) {}
+}
+const chanCard = c => `<a class="rescard" href="#/analytics/${esc(c.id)}">${av(c.title, c.thumb)}<span class="rc-t"><b>${esc(c.title)}</b><small>${esc(c.handle || '')}${c.country ? ' · ' + esc(c.country) : ''}</small></span><span class="rc-r"><b>${c.hidden_subs ? '—' : fmt(c.subs)}</b><small>підписників · ${fmt(c.views)} переглядів</small></span></a>`;
+
+async function showChannel(v, id, force) {
+  v.innerHTML = '<div class="skel" style="height:140px"></div><div class="kpis"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div><p class="hint">Збираємо дані каналу… це може зайняти кілька секунд.</p>';
+  let d;
+  try { d = await api('/api/ch/analyze?id=' + id + (force ? '&force=1' : '')); }
+  catch (er) { v.innerHTML = `<section class="card"><div class="empty"><b>Не вдалося завантажити канал</b>${esc(er.message)}<br><a class="btn" href="#/analytics">← Назад до пошуку</a></div></section>`; return; }
+  const ch = d.channel, now = Date.now();
+  const vids = d.videos.map(x => { const age = Math.max(.5, (now - Date.parse(x.at)) / 36e5); return {...x, age, short: x.dur > 0 && x.dur <= 180, vph: x.views / age, er: x.views ? (x.likes + x.comments) / x.views * 100 : 0}; });
+  const sum = a => a.reduce((s, x) => s + x.views, 0);
+  let mkt = CMAP[ch.country] || (ch.country ? 'OTHER' : 'US');
+  const est = (views, short) => { const r = d.rpm[mkt][short ? 'short' : 'long']; return [views * r[0] / 1000, views * r[1] / 1000]; };
+  const estList = a => a.reduce((s, x) => { const e = est(x.views, x.short); return [s[0] + e[0], s[1] + e[1]]; }, [0, 0]);
+  const recent30 = vids.slice(0, 30), shortShare = recent30.length ? sum(recent30.filter(x => x.short)) / Math.max(1, sum(recent30)) : 0;
+  const estBlend = views => { const a = est(views, true), b = est(views, false); return [a[0] * shortShare + b[0] * (1 - shortShare), a[1] * shortShare + b[1] * (1 - shortShare)]; };
+  const w24 = vids.filter(x => x.age <= 24), w7 = vids.filter(x => x.age <= 168), w30 = vids.filter(x => x.age <= 720);
+  const med = medianOf(vids.map(x => x.views)), avg = vids.length ? sum(vids) / vids.length : 0;
+  const viral = vids.filter(x => x.views > Math.max(3 * med, 1000)).sort((a, b) => b.views - a.views).slice(0, 5);
+  const top = [...vids].sort((a, b) => b.views - a.views).slice(0, 6);
+  const hot = vids.filter(x => x.age <= 168).sort((a, b) => b.vph - a.vph).slice(0, 6);
+  const erAvg = vids.length ? vids.reduce((s, x) => s + x.er, 0) / vids.length : 0;
+  const per30 = w30.length / (30 / 7);
+  const old = vids.filter(x => x.age >= 48);
+  const wd = WD.map((n, i) => { const a = old.filter(x => (new Date(x.at).getDay() + 6) % 7 === i); return {label: n, v: a.length ? sum(a) / a.length : 0, n: a.length, tip: n + ' (' + a.length + ' відео, середнє)'}; });
+  const bestWd = [...wd].filter(x => x.n >= 2).sort((a, b) => b.v - a.v)[0];
+  const hrs = {}; old.forEach(x => { const hh = new Date(x.at).getHours(); (hrs[hh] = hrs[hh] || []).push(x.views); });
+  const bestH = Object.entries(hrs).filter(([, a]) => a.length >= 2).map(([k, a]) => [+k, a.reduce((s, x) => s + x, 0) / a.length]).sort((a, b) => b[1] - a[1])[0];
+  const sh = vids.filter(x => x.short), lg = vids.filter(x => !x.short);
+  const words = {}; top.concat([...vids].sort((a, b) => b.views - a.views).slice(6, 12)).forEach(x => (x.title.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) || []).forEach(w => { if (!STOP.has(w)) words[w] = (words[w] || 0) + 1; }));
+  const kw = Object.entries(words).filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 10);
+  const H = d.history, D = d.deltas, G = d.gainers;
+  let eta = '';
+  if (H.length >= 2 && (H[H.length - 1].t - H[0].t) >= 6 * 3600) {
+    const span = (H[H.length - 1].t - H[0].t) / 86400, perDay = (H[H.length - 1].subs - H[0].subs) / span;
+    const ms = [100, 500, 1e3, 5e3, 1e4, 5e4, 1e5, 5e5, 1e6, 5e6, 1e7].find(m => m > ch.subs);
+    if (perDay > 0 && ms) eta = `Зараз ≈ <b>+${nf.format(Math.round(perDay))}</b> підписників на добу → <b>${fmt(ms)}</b> приблизно через <b>${Math.ceil((ms - ch.subs) / perDay)}</b> дн.`;
+  }
+  const dK = (o, k) => o ? '+' + fmt(Math.max(0, o[k])) : '—';
+  const dNote = o => o ? `за ${o.hours < 1.5 ? Math.round(o.hours * 60) + ' хв' : Math.round(o.hours) + ' год'}` : 'накопичуємо…';
+
+  const money = () => {
+    const rows = [['За 24 год', w24], ['За 7 днів', w7], ['За 30 днів', w30], ['Усі ' + vids.length + ' відео', vids]];
+    $('money').innerHTML = `<div class="tabs" id="mk">${Object.entries(MKT).map(([k, n]) => `<button data-m="${k}" class="${k === mkt ? 'on' : ''}">${n}</button>`).join('')}</div>
+      <div class="kpis wide" style="margin-top:14px">${rows.map(([n, a]) => `<div class="kpi"><small>${n === 'За 24 год' ? 'Відео за 24 год' : n === 'За 7 днів' ? 'Відео за 7 днів' : n === 'За 30 днів' ? 'Відео за 30 днів' : n}</small><b>${range(estList(a))}</b><span class="d">${fmt(sum(a))} переглядів · ${a.length} відео</span></div>`).join('')}</div>
+      ${D.h24 ? `<div class="kpis wide"><div class="kpi hot"><small>Реальний приріст за ${Math.round(D.h24.hours)} год</small><b>${range(estBlend(Math.max(0, D.h24.views)))}</b><span class="d">+${fmt(Math.max(0, D.h24.views))} переглядів за нашими знімками</span></div>${D.h1 ? `<div class="kpi"><small>За останню годину</small><b>${range(estBlend(Math.max(0, D.h1.views)))}</b><span class="d">+${fmt(Math.max(0, D.h1.views))} переглядів</span></div>` : ''}</div>` : ''}
+      <p class="hint" style="font-size:12.5px">Це <b>орієнтовна оцінка</b> для відео, на яких увімкнено монетизацію: перегляди × типовий RPM ринку (${range([d.rpm[mkt].long[0], d.rpm[mkt].long[1]])} за 1000 переглядів для довгих відео і ${range(d.rpm[mkt].short)} для Shorts). YouTube не показує реальний дохід чужих каналів і чи ввімкнена монетизація, тож фактична сума може відрізнятись у рази.</p>`;
+    $('mk').querySelectorAll('[data-m]').forEach(b => b.onclick = () => { mkt = b.dataset.m; money(); });
+  };
+  const vrow = x => `<a class="vrow" href="https://www.youtube.com/watch?v=${esc(x.id)}" target="_blank" rel="noopener"><img src="${esc(x.thumb)}" alt="" loading="lazy"><span class="vt2"><b>${esc(x.title)}</b><small>${esc(x.at.slice(0, 10))} · ${x.short ? 'Shorts' : 'Довге відео'} · ${range(est(x.views, x.short))}</small></span><span class="vv"><b>${nf.format(x.views)}</b><small>переглядів</small></span><span class="play">▶ Дивитись</span></a>`;
+
+  v.innerHTML = `<a class="muted" href="#/analytics" style="font-size:13px;text-decoration:none">← Інший канал</a>
+  <section class="card chhead"><div class="ch-id">${av(ch.title, ch.thumb, 'xl')}<div class="t"><h2>${esc(ch.title)}</h2><div class="muted">${esc(ch.handle)}${ch.country ? ' · ' + esc(ch.country) : ''}${ch.created ? ' · на YouTube з ' + esc(ch.created) : ''}</div><p class="desc">${esc(ch.desc)}</p></div></div>
+    <div class="btns"><button class="btn ${d.watching ? '' : 'primary'}" id="wb">${d.watching ? '👁 У стеженні ✓' : '＋ Стежити щогодини'}</button><a class="btn" target="_blank" rel="noopener" href="https://www.youtube.com/channel/${esc(ch.id)}">Відкрити канал ↗</a><button class="btn" id="rfb">↻ Оновити</button></div></section>
+  <div class="kpis"><div class="kpi hot"><small>Підписники</small><b>${ch.hidden_subs ? 'приховано' : fmt(ch.subs)}</b>${D.h24 ? `<span class="d up">+${nf.format(D.h24.subs)} ${dNote(D.h24)}</span>` : '<span class="d">приріст — після 2-го знімка</span>'}</div>${kpi('Перегляди всього', fmt(ch.views))}${kpi('Відео', nf.format(ch.videos))}${kpi('Сер. перегляди / відео', fmt(avg), undefined)}</div>
+  <section class="card pad"><div class="sec-h"><h2>⚡ Перегляди зараз</h2><span class="muted" style="font-size:13px">знімків статистики: ${d.snapshots}</span></div>
+    <div class="kpis"><div class="kpi hot"><small>Остання година</small><b>${dK(D.h1, 'views')}</b><span class="d">${dNote(D.h1)}</span></div><div class="kpi hot"><small>Останні 24 години</small><b>${dK(D.h24, 'views')}</b><span class="d">${dNote(D.h24)}</span></div><div class="kpi"><small>Останні 7 днів</small><b>${dK(D.d7, 'views')}</b><span class="d">${dNote(D.d7)}</span></div><div class="kpi"><small>Відео за 24 год / 7 дн.</small><b>${w24.length} / ${w7.length}</b><span class="d">${fmt(sum(w24))} / ${fmt(sum(w7))} переглядів</span></div></div>
+    ${D.h1 || D.h24 ? '' : `<p class="hint">YouTube не віддає перегляди по годинах, тому ми самі робимо знімки статистики й рахуємо різницю. Це перший знімок — натисніть «Оновити» через годину або додайте канал у <b>стеження</b>, і ми знімаємо дані щогодини.</p>`}
+    ${eta ? `<p class="hint">${eta}</p>` : ''}
+    <div id="c-live"></div></section>
+  ${G.items.length ? `<section class="card"><div class="pad" style="padding-bottom:6px"><h2>📈 Найбільше набрали за останні ${Math.round(G.hours)} год</h2></div><div class="gl">${G.items.map(x => `<a class="vrow" href="https://www.youtube.com/watch?v=${esc(x.id)}" target="_blank" rel="noopener"><img src="${esc(x.thumb)}" alt="" loading="lazy"><span class="vt2"><b>${esc(x.title)}</b><small>≈ ${fmt(x.per_hour)} переглядів/год</small></span><span class="vv"><b class="up">+${nf.format(x.gain)}</b><small>переглядів</small></span><span class="play">▶ Дивитись</span></a>`).join('')}</div></section>` : ''}
+  ${hot.length ? `<section class="card"><div class="pad" style="padding-bottom:6px"><h2>🔥 Швидше за всіх набирають (відео за 7 днів)</h2><p class="hint">Перегляди ÷ годин від публікації.</p></div><div class="gl">${hot.map(x => `<a class="vrow" href="https://www.youtube.com/watch?v=${esc(x.id)}" target="_blank" rel="noopener"><img src="${esc(x.thumb)}" alt="" loading="lazy"><span class="vt2"><b>${esc(x.title)}</b><small>${x.age < 48 ? Math.round(x.age) + ' год тому' : Math.round(x.age / 24) + ' дн тому'} · ${x.short ? 'Shorts' : 'Довге відео'}</small></span><span class="vv"><b>${fmt(x.vph)}</b><small>перегл./год</small></span><span class="play">▶ Дивитись</span></a>`).join('')}</div></section>` : ''}
+  <section class="card pad"><div class="sec-h"><h2>💰 Орієнтовна монетизація</h2></div><div id="money"></div></section>
+  <section class="card"><div class="pad" style="padding-bottom:6px"><h2>🏆 Найпопулярніші відео</h2><p class="hint">Серед ${vids.length} останніх відео каналу.</p></div><div class="gl">${top.map(vrow).join('')}</div></section>
+  <section class="card pad"><div class="sec-h"><h2>✨ Цікаві штуки</h2></div><div class="insights">
+    <div class="ins"><small>Залученість (лайки+коменти ÷ перегляди)</small><b>${erAvg.toFixed(2)}%</b><span>${erAvg >= 4 ? 'висока' : erAvg >= 1.5 ? 'нормальна' : 'низька'} для YouTube</span></div>
+    <div class="ins"><small>Частота публікацій</small><b>${per30.toFixed(1)} / тиж.</b><span>${w30.length} відео за 30 днів</span></div>
+    <div class="ins"><small>Типове відео (медіана)</small><b>${fmt(med)}</b><span>середнє ${fmt(avg)}${avg > med * 1.8 ? ' — є вірусні хіти' : ''}</span></div>
+    <div class="ins"><small>Shorts проти довгих</small><b>${sh.length} / ${lg.length}</b><span>сер. перегляди: ${sh.length ? fmt(sum(sh) / sh.length) : '—'} / ${lg.length ? fmt(sum(lg) / lg.length) : '—'}</span></div>
+    ${bestWd ? `<div class="ins"><small>Найкращий день публікації</small><b>${bestWd.label}</b><span>середнє ${fmt(bestWd.v)} переглядів${bestH ? ' · найкраща година ' + String(bestH[0]).padStart(2, '0') + ':00' : ''}</span></div>` : ''}
+    <div class="ins"><small>Перегляди на підписника</small><b>${ch.subs ? (ch.views / ch.subs).toFixed(1) : '—'}</b><span>усього переглядів ÷ підписників</span></div></div>
+    ${viral.length ? `<h3 class="sub">🚀 Вірусні відео (понад 3× від типового)</h3><div class="chips">${viral.map(x => `<a class="chip" target="_blank" rel="noopener" href="https://www.youtube.com/watch?v=${esc(x.id)}">${esc(x.title.slice(0, 38))}<small>${fmt(x.views)}</small></a>`).join('')}</div>` : ''}
+    ${kw.length ? `<h3 class="sub">🔑 Слова, що повторюються в найпопулярніших назвах</h3><div class="chips">${kw.map(([w, n]) => `<span class="chip on">${esc(w)}<small>×${n}</small></span>`).join('')}</div>` : ''}
+    <h3 class="sub">Перегляди за днем тижня публікації</h3><div id="c-wd"></div></section>
+  <section class="card chart"><div class="sec-h"><h2>Перегляди останніх відео</h2></div><div id="c-vids"></div></section>
+  <section class="card"><div class="pad" style="padding-bottom:6px"><h2>Останні відео</h2></div><div class="list"><div class="lrow head an"><span></span><span>Відео</span><span class="v">Перегляди</span><span class="v">Перегл./год</span><span class="v hide-m">Орієнт. дохід</span></div>
+    ${vids.slice(0, 15).map(x => `<a class="lrow an" href="https://www.youtube.com/watch?v=${esc(x.id)}" target="_blank" rel="noopener"><img src="${esc(x.thumb)}" alt="" loading="lazy"><span style="min-width:0"><b>${esc(x.title)}</b><small class="muted">${esc(x.at.slice(0, 10))} · ${x.short ? 'Shorts' : 'Довге'} · ER ${x.er.toFixed(1)}%</small></span><span class="v act">${nf.format(x.views)}</span><span class="v dim">${fmt(x.vph)}</span><span class="v money hide-m">${range(est(x.views, x.short))}</span></a>`).join('')}</div></section>
+  <p class="hint">Дані — публічна статистика YouTube Data API. Оновлено ${ago(d.fetched)}.</p>`;
+
+  money();
+  const hist = H.map(p => ({day: p.t / 86400, v: p.views - H[0].views}));
+  if (hist.length >= 2) chart($('c-live'), hist, 'переглядів приросту', hlab); else $('c-live').innerHTML = '';
+  barChart($('c-wd'), wd, 'переглядів (середнє)');
+  barChart($('c-vids'), [...vids.slice(0, 30)].reverse().map(x => ({label: x.at.slice(5, 10), v: x.views, tip: x.title.slice(0, 40), hot: x.views > 3 * med})), 'переглядів');
+  $('wb').onclick = async () => {
+    try { d.watching = !d.watching; await api(`/api/ch/watch?id=${ch.id}&v=${d.watching ? 1 : 0}`, {method: 'POST'}); $('wb').textContent = d.watching ? '👁 У стеженні ✓' : '＋ Стежити щогодини'; $('wb').classList.toggle('primary', !d.watching); toast(d.watching ? 'Канал у стеженні: знімки щогодини' : 'Стеження вимкнено'); }
+    catch (er) { d.watching = !d.watching; toast(er.message); }
+  };
+  $('rfb').onclick = () => showChannel(v, id, true);
+}

@@ -72,8 +72,8 @@ def init_db():
             db("ALTER TABLE channels ADD COLUMN " + col)
         except Exception:
             pass  # колонка вже існує
-    db("CREATE TABLE IF NOT EXISTS trend_videos(region TEXT, vid TEXT, data TEXT, PRIMARY KEY(region, vid))")
-    db("CREATE TABLE IF NOT EXISTS trend_meta(region TEXT PRIMARY KEY, fetched BIGINT, tried BIGINT, err TEXT)")
+    db("CREATE TABLE IF NOT EXISTS snaps(channel_id TEXT, t BIGINT, subs BIGINT, views BIGINT, videos BIGINT, vids TEXT, PRIMARY KEY(channel_id, t))")
+    db("CREATE TABLE IF NOT EXISTS watch(user_id TEXT, channel_id TEXT, title TEXT, thumb TEXT, added BIGINT, PRIMARY KEY(user_id, channel_id))")
     # міграція: старий єдиний ключ користувача стає першим каналом
     for uid, rt, key in db("SELECT id,refresh_token,api_key FROM users"):
         if key and not db("SELECT id FROM channels WHERE user_id=?", (uid,)):
@@ -406,46 +406,25 @@ def messages_after(after, uid, limit=80):
     return [{"id": r[0], "nick": r[2], "text": r[3], "at": r[4], "me": r[1] == uid} for r in rows]
 
 
-# ---------- тренди: нові ШІ-відео за 24 години (США, Франція, Німеччина, Іспанія) ----------
-REGIONS = {
-    "US": {"lang": "en", "q": 'AI|"AI generated"|"AI story"|"AI voice"|"AI cartoon"'},
-    "FR": {"lang": "fr", "q": 'IA|"généré par IA"|"histoire IA"|"voix IA"|"dessin animé IA"'},
-    "DE": {"lang": "de", "q": 'KI|"KI generiert"|"KI Geschichte"|"KI Stimme"|"KI Cartoon"'},
-    "ES": {"lang": "es", "q": 'IA|"generado con IA"|"historia IA"|"voz IA"|"dibujos IA"'},
-}
-# Орієнтовний RPM, $ за 1000 переглядів (мін, макс) для відео, на яких ввімкнено монетизацію.
-# Це ПРИБЛИЗНІ ринкові діапазони, а не дані YouTube: реальний дохід чужих відео публічно недоступний.
+# ---------- аналітика будь-якого каналу YouTube ----------
+# Орієнтовний RPM, $ за 1000 переглядів (мін, макс), якщо відео монетизоване. ПРИБЛИЗНІ ринкові діапазони, не дані YouTube.
 RPM = {
     "US": {"long": (4.0, 10.0), "short": (0.05, 0.20)},
     "DE": {"long": (3.5, 8.0), "short": (0.04, 0.15)},
     "FR": {"long": (2.0, 5.0), "short": (0.03, 0.10)},
     "ES": {"long": (1.5, 3.5), "short": (0.02, 0.07)},
+    "OTHER": {"long": (1.0, 3.0), "short": (0.01, 0.05)},
 }
-THEMES = {
-    "horror": ("Жахи", ["horror", "scary", "creepy", "ghost", "haunted", "nightmare", "horreur", "peur", "effrayant", "gruselig", "grusel", "horror", "miedo", "terror", "aterrador"]),
-    "story": ("Історії", ["story", "storytime", "true story", "histoire", "geschichte", "erzählt", "historia", "cuento", "relato"]),
-    "cartoon": ("Мультики", ["cartoon", "animation", "animated", "3d", "dessin animé", "zeichentrick", "animation", "dibujos", "animado"]),
-    "facts": ("Факти", ["facts", "did you know", "fact", "faits", "savais-tu", "fakten", "wusstest", "datos", "sabías", "curiosidades"]),
-    "kids": ("Дітям", ["kids", "bedtime", "fairy", "lullaby", "enfants", "conte", "kinder", "märchen", "niños", "infantil"]),
-    "motivation": ("Мотивація", ["motivation", "success", "mindset", "stoic", "motivación", "erfolg", "réussite"]),
-    "tools": ("ШІ-інструменти", ["chatgpt", "tutorial", "how to", "prompt", "tool", "tools", "sora", "midjourney", "veo", "tuto", "anleitung", "herramienta"]),
-    "music": ("Музика", ["song", "music", "cover", "musique", "musik", "música", "canción", "lied"]),
-}
-_trend_tok = [0, ""]
-TREND_LOCK = threading.Lock()
-TREND_EVERY = 4 * 3600
-
-def themes_of(text):
-    t = text.lower()
-    out = [k for k, (_, words) in THEMES.items() if any(w in t for w in words)]
-    return out or ["other"]
+_PUB = {"tok": None, "cands": [], "t": 0}
+_CORE, _RES = {}, {}   # кеші в памʼяті: аналіз каналу (30 хв), результати пошуку (24 год)
+CORE_TTL = 1800
 
 def _dur(iso):
     m = re.fullmatch(r"P(?:\d+D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", iso or "")
     return int(m.group(1) or 0) * 3600 + int(m.group(2) or 0) * 60 + int(m.group(3) or 0) if m else 0
 
 def _trend_tokens():
-    """Токени підключених каналів (для публічного пошуку), якщо немає YT_API_KEY."""
+    """Токени підключених каналів (для публічних запитів), якщо немає YT_API_KEY."""
     out = []
     for ch in stale_channels(None, -10**9)[:6]:
         try:
@@ -465,89 +444,185 @@ def _call(path, params, st):
                 continue
             raise
 
-def trends_stale():
-    """Свіжі дані — раз на 4 год; після помилки пробуємо знову вже через 5 хв."""
-    rows = db("SELECT tried,err FROM trend_meta")
-    if len(rows) < len(REGIONS):
-        return True
-    now = time.time()
-    return any((t or 0) < now - (300 if e else TREND_EVERY) for t, e in rows)
+NOKEY = "Додайте змінну YT_API_KEY у Render → Environment (ключ YouTube Data API v3)."
 
-def refresh_trends():
-    """Шукає нові ШІ-відео за 24 год у кожній країні (~100 одиниць квоти на країну)."""
-    if not TREND_LOCK.acquire(False):
-        return
+def _pub(path, params):
+    """Публічний запит до YouTube: за YT_API_KEY, а якщо його немає — за токеном підключеного каналу."""
+    if os.environ.get("YT_API_KEY"):
+        return _yt_get(path, params, None)
+    if _PUB["tok"] is None or time.time() - _PUB["t"] > 2700:
+        toks = _trend_tokens()
+        if not toks:
+            raise RuntimeError(NOKEY)
+        _PUB.update(tok=toks[0], cands=toks[1:], t=time.time())
     try:
-        now = int(time.time())
-        st = {"tok": None, "cands": []}
-        if not os.environ.get("YT_API_KEY"):
-            toks = _trend_tokens()
-            if not toks:
-                for r in REGIONS:
-                    db("DELETE FROM trend_meta WHERE region=?", (r,))
-                    db("INSERT INTO trend_meta(region,fetched,tried,err) VALUES(?,?,?,?)", (r, 0, now, "Додайте змінну YT_API_KEY у Render або підключіть канал YouTube"))
-                return
-            st = {"tok": toks[0], "cands": toks[1:]}
-        after = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 86400))
-        for region, cfg in REGIONS.items():
-            try:
-                s = _call("search", {"part": "snippet", "type": "video", "q": cfg["q"], "regionCode": region,
-                                       "relevanceLanguage": cfg["lang"], "publishedAfter": after, "order": "viewCount",
-                                       "maxResults": 30}, st)
-                ids = ",".join(i["id"]["videoId"] for i in s.get("items", []) if i.get("id", {}).get("videoId"))
-                items = []
-                if ids:
-                    vs = _call("videos", {"part": "snippet,statistics,contentDetails", "id": ids}, st)
-                    for v in vs.get("items", []):
-                        sn, vst = v["snippet"], v.get("statistics", {})
-                        th = sn.get("thumbnails", {})
-                        text = sn.get("title", "") + " " + " ".join(sn.get("tags", [])[:15])
-                        items.append({"id": v["id"], "title": sn.get("title", "")[:120], "channel": sn.get("channelTitle", "")[:60],
-                                      "channel_id": sn.get("channelId", ""), "thumb": (th.get("medium") or th.get("default") or {}).get("url", ""),
-                                      "at": sn.get("publishedAt", "")[:19] + "Z", "views": int(vst.get("viewCount", 0)),
-                                      "likes": int(vst.get("likeCount", 0)), "comments": int(vst.get("commentCount", 0)),
-                                      "dur": _dur(v.get("contentDetails", {}).get("duration")), "themes": themes_of(text)})
-                db("DELETE FROM trend_videos WHERE region=?", (region,))
-                for it in items:
-                    db("INSERT INTO trend_videos(region,vid,data) VALUES(?,?,?)", (region, it["id"], json.dumps(it)))
-                db("DELETE FROM trend_meta WHERE region=?", (region,))
-                db("INSERT INTO trend_meta(region,fetched,tried,err) VALUES(?,?,?,?)", (region, now, now, ""))
-            except Exception as e:
-                db("DELETE FROM trend_meta WHERE region=?", (region,))
-                msg = str(e)
-                if "insufficient" in msg.lower():
-                    msg = "Підключені канали не мають права на пошук. Натисніть «Підключити знову» в «Мої канали» і дозвольте перегляд, або додайте YT_API_KEY у Render → Environment."
-                db("INSERT INTO trend_meta(region,fetched,tried,err) VALUES(?,?,?,?)", (region, 0, now, msg[:200]))
-    finally:
-        TREND_LOCK.release()
+        return _call(path, params, _PUB)
+    except RuntimeError as e:
+        if "insufficient" in str(e).lower():
+            raise RuntimeError("Підключені канали не мають права на перегляд чужих каналів. " + NOKEY)
+        raise
 
-def get_trends(region="all", sort="views", theme="", limit=40):
-    now = time.time()
-    regs = list(REGIONS) if region == "all" else ([region] if region in REGIONS else list(REGIONS))
-    items = []
-    for r, data in db("SELECT region,data FROM trend_videos"):
-        if r in regs:
-            it = json.loads(data); it["region"] = r
-            age = max(0.5, (now - calendar.timegm(time.strptime(it["at"], "%Y-%m-%dT%H:%M:%SZ"))) / 3600)
-            if age > 30:
-                continue
-            it["age_h"] = round(age, 1); it["speed"] = round(it["views"] / age)
-            kind = "short" if 0 < it["dur"] <= 180 else "long"
-            lo, hi = RPM[r][kind]
-            it["kind"] = kind; it["est"] = [round(it["views"] * lo / 1000, 2), round(it["views"] * hi / 1000, 2)]
-            items.append(it)
-    tally = {}
-    for it in items:
-        for t in it["themes"]:
-            a = tally.setdefault(t, {"key": t, "name": THEMES.get(t, ("Інше",))[0], "count": 0, "views": 0})
-            a["count"] += 1; a["views"] += it["views"]
-    themes = sorted(tally.values(), key=lambda a: a["views"], reverse=True)
-    if theme:
-        items = [i for i in items if theme in i["themes"]]
-    items.sort(key=lambda i: i["speed" if sort == "speed" else "views"], reverse=True)
-    totals = {"videos": len(items), "views": sum(i["views"] for i in items),
-              "est": [round(sum(i["est"][0] for i in items)), round(sum(i["est"][1] for i in items))]}
-    meta = db("SELECT region,fetched,tried,err FROM trend_meta")
-    return {"items": items[:limit], "themes": themes, "totals": totals,
-            "fetched": max([m[1] or 0 for m in meta] or [0]), "tried": max([m[2] or 0 for m in meta] or [0]),
-            "err": next((m[3] for m in meta if m[3]), "")}
+def _chan(it):
+    sn, st = it.get("snippet", {}), it.get("statistics", {})
+    th = sn.get("thumbnails", {})
+    return {"id": it["id"], "title": sn.get("title", "")[:100], "desc": sn.get("description", "")[:300],
+            "handle": sn.get("customUrl", "")[:60], "country": sn.get("country", ""),
+            "thumb": (th.get("high") or th.get("medium") or th.get("default") or {}).get("url", ""),
+            "created": sn.get("publishedAt", "")[:10], "subs": int(st.get("subscriberCount", 0)),
+            "views": int(st.get("viewCount", 0)), "videos": int(st.get("videoCount", 0)),
+            "hidden_subs": bool(st.get("hiddenSubscriberCount"))}
+
+def find_channels(q):
+    """Назва, @handle, посилання або ID -> список каналів. Пошук за назвою коштує 100 одиниць квоти, решта — 1."""
+    q = q.strip()[:200]
+    if len(q) < 2:
+        raise RuntimeError("Введіть назву каналу, @handle або посилання")
+    key = q.lower()
+    hit = _RES.get(key)
+    if hit and time.time() - hit[0] < 86400:
+        return hit[1]
+    m = re.search(r"(UC[\w-]{22})", q)
+    h = re.search(r"youtube\.com/(@[^/?#\s]+)", q) or re.fullmatch(r"(@[^/?#\s]+)", q)
+    base = {"part": "snippet,statistics"}
+    if m:
+        d = _pub("channels", {**base, "id": m.group(1)})
+    elif h:
+        d = _pub("channels", {**base, "forHandle": urllib.parse.unquote(h.group(1))})
+    else:
+        s = _pub("search", {"part": "snippet", "type": "channel", "q": q, "maxResults": 6})
+        ids = ",".join(i["id"]["channelId"] for i in s.get("items", []) if i.get("id", {}).get("channelId"))
+        d = _pub("channels", {**base, "id": ids}) if ids else {"items": []}
+    res = [_chan(i) for i in d.get("items", [])]
+    _RES[key] = (time.time(), res)
+    return res
+
+def fetch_channel(cid, pages=3):
+    d = _pub("channels", {"part": "snippet,statistics,contentDetails", "id": cid})
+    if not d.get("items"):
+        raise RuntimeError("Канал не знайдено")
+    it = d["items"][0]
+    ch = _chan(it)
+    ids, token = [], None
+    try:
+        up = it["contentDetails"]["relatedPlaylists"]["uploads"]
+        for _ in range(pages):
+            p = {"part": "contentDetails", "playlistId": up, "maxResults": 50}
+            if token:
+                p["pageToken"] = token
+            pl = _pub("playlistItems", p)
+            ids += [x["contentDetails"]["videoId"] for x in pl.get("items", [])]
+            token = pl.get("nextPageToken")
+            if not token:
+                break
+    except RuntimeError as e:
+        if "quota" in str(e).lower() or "ліміт" in str(e):
+            raise
+    videos = []
+    for i in range(0, len(ids), 50):
+        vs = _pub("videos", {"part": "snippet,statistics,contentDetails", "id": ",".join(ids[i:i + 50])})
+        for v in vs.get("items", []):
+            s2, sn = v.get("statistics", {}), v["snippet"]
+            th = sn.get("thumbnails", {})
+            videos.append({"id": v["id"], "title": sn.get("title", "")[:120],
+                           "thumb": (th.get("medium") or th.get("default") or {}).get("url", ""),
+                           "at": sn.get("publishedAt", "")[:19] + "Z", "views": int(s2.get("viewCount", 0)),
+                           "likes": int(s2.get("likeCount", 0)), "comments": int(s2.get("commentCount", 0)),
+                           "dur": _dur(v.get("contentDetails", {}).get("duration"))})
+    videos.sort(key=lambda x: x["at"], reverse=True)
+    return {"channel": ch, "videos": videos, "fetched": int(time.time())}
+
+def store_snapshot(core, force=False, min_gap=1200):
+    cid, now = core["channel"]["id"], int(time.time())
+    last = db("SELECT MAX(t) FROM snaps WHERE channel_id=?", (cid,))[0][0] or 0
+    if now - last < min_gap and not force:
+        return
+    ch = core["channel"]
+    vids = {v["id"]: v["views"] for v in core["videos"][:30]}
+    db("INSERT INTO snaps(channel_id,t,subs,views,videos,vids) VALUES(?,?,?,?,?,?)",
+       (cid, now, ch["subs"], ch["views"], ch["videos"], json.dumps(vids)))
+
+def _live(cid, core):
+    """Приріст за 1 год / 24 год / 7 днів і швидкозростаючі відео — з наших знімків статистики."""
+    now = int(time.time())
+    rows = db("SELECT t,subs,views,videos,vids FROM snaps WHERE channel_id=? AND t>? ORDER BY t", (cid, now - 14 * 86400))
+    hist = [{"t": r[0], "subs": r[1], "views": r[2], "videos": r[3]} for r in rows][-300:]
+    out = {"history": hist, "deltas": {}, "gainers": {"hours": 0, "items": []}, "snapshots": len(rows)}
+    if len(rows) < 2:
+        return out
+    last = rows[-1]
+    def pick(lo, hi, target):
+        best = None
+        for r in rows[:-1]:
+            el = (last[0] - r[0]) / 3600
+            if lo <= el <= hi and (best is None or abs(el - target) < abs((last[0] - best[0]) / 3600 - target)):
+                best = r
+        return best
+    for key, lo, hi, tg in (("h1", 0.33, 1.75, 1), ("h24", 18, 30, 24), ("d7", 144, 192, 168)):
+        r = pick(lo, hi, tg)
+        if r:
+            out["deltas"][key] = {"hours": round((last[0] - r[0]) / 3600, 2), "views": last[2] - r[2], "subs": last[1] - r[1]}
+    ref = pick(18, 30, 24) or next((r for r in rows[:-1] if (last[0] - r[0]) >= 2 * 3600), None)
+    if ref:
+        el = (last[0] - ref[0]) / 3600
+        a, b = json.loads(last[4] or "{}"), json.loads(ref[4] or "{}")
+        titles = {v["id"]: v for v in core["videos"]}
+        g = sorted(({"id": k, "gain": a[k] - b[k], "title": titles[k]["title"], "thumb": titles[k]["thumb"]}
+                    for k in a if k in b and k in titles and a[k] > b[k]), key=lambda x: x["gain"], reverse=True)[:8]
+        for x in g:
+            x["per_hour"] = round(x["gain"] / el, 1)
+        out["gainers"] = {"hours": round(el, 1), "items": g}
+    return out
+
+def analyze(cid, force=False):
+    hit = _CORE.get(cid)
+    if not hit or force or time.time() - hit["fetched"] > CORE_TTL:
+        hit = _CORE[cid] = fetch_channel(cid)
+        store_snapshot(hit)
+    return {**hit, **_live(cid, hit), "rpm": RPM, "age": int(time.time()) - hit["fetched"]}
+
+def light_snapshot(cid):
+    """Дешевий знімок для каналів у стеженні (~3 одиниці квоти)."""
+    core = fetch_channel(cid, pages=1)
+    _CORE[cid] = {**core, "videos": core["videos"]} if cid in _CORE and len(_CORE[cid]["videos"]) > len(core["videos"]) else core
+    store_snapshot(core, min_gap=3000)
+
+# ---------- стеження ----------
+def watch_set(uid, ch, on):
+    db("DELETE FROM watch WHERE user_id=? AND channel_id=?", (uid, ch["id"]))
+    if on:
+        if db("SELECT COUNT(*) FROM watch WHERE user_id=?", (uid,))[0][0] >= 12:
+            raise RuntimeError("У стеженні може бути до 12 каналів")
+        db("INSERT INTO watch(user_id,channel_id,title,thumb,added) VALUES(?,?,?,?,?)", (uid, ch["id"], ch["title"], ch["thumb"], int(time.time())))
+
+def watch_ids(uid):
+    return [r[0] for r in db("SELECT channel_id FROM watch WHERE user_id=?", (uid,))]
+
+def watch_list(uid):
+    rows = db("SELECT channel_id,title,thumb FROM watch WHERE user_id=? ORDER BY added", (uid,))
+    if not rows:
+        return []
+    ids = [r[0] for r in rows]
+    snaps = {}
+    for cid, t, s, v in db("SELECT channel_id,t,subs,views FROM snaps WHERE t>? AND channel_id IN (%s) ORDER BY t" % ",".join("?" * len(ids)),
+                           (int(time.time()) - 3 * 86400, *ids)):
+        snaps.setdefault(cid, []).append((t, s, v))
+    out = []
+    for cid, title, thumb in rows:
+        sn = snaps.get(cid, [])
+        item = {"id": cid, "title": title, "thumb": thumb, "subs": 0, "views": 0, "d_views": None, "d_hours": 0}
+        if sn:
+            last = sn[-1]; item["subs"], item["views"] = last[1], last[2]
+            ref = min((r for r in sn[:-1] if last[0] - r[0] >= 3600), key=lambda r: abs((last[0] - r[0]) - 86400), default=None)
+            if ref:
+                item["d_views"] = last[2] - ref[2]; item["d_hours"] = round((last[0] - ref[0]) / 3600, 1)
+        out.append(item)
+    return out
+
+def watched_channel_ids(limit=40):
+    return [r[0] for r in db("SELECT DISTINCT channel_id FROM watch")][:limit]
+
+def last_snap_time(cid):
+    return db("SELECT MAX(t) FROM snaps WHERE channel_id=?", (cid,))[0][0] or 0
+
+def prune_snaps(days=30):
+    db("DELETE FROM snaps WHERE t<?", (int(time.time()) - days * 86400,))
