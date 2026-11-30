@@ -172,7 +172,7 @@ const VIEWS = {
     if (chs.length) chart($('c1'), aggHistory(chs, 'subs'), 'підписників');
   }},
 
-  stats: {title: 'Статистика', async render(v) {
+  stats: {title: 'Статистика YouTube', async render(v) {
     if (!ME.user) return v.innerHTML = loginCard('бачити статистику свого каналу');
     v.innerHTML = '<div class="skel"></div>';
     let st = await getStats();
@@ -216,6 +216,45 @@ const VIEWS = {
     if (st.length === 1) sel = st[0].id;
     draw();
     if (STATS_BUSY && busyTries++ < 4) { const t = setTimeout(() => { if (curView() === 'stats') { STATS_T = 0; route(); } }, 6000); cleanup = () => clearTimeout(t); } else busyTries = 0;
+  }},
+
+  xstats: {title: 'Статистика X', async render(v) {
+    if (!ME.user) return v.innerHTML = loginCard('бачити статистику свого акаунта X');
+    v.innerHTML = '<div class="skel"></div>';
+    let st = ((await api('/api/xstats')).channels) || [];
+    if (!ME.xEnabled || !st.length) return v.innerHTML = `<section class="card"><div class="empty"><b>X ще не підключено</b>Підключіть акаунт X до каналу: «Мої канали» → «𝕏 Підключити X». Після цього тут зʼявляться підписники, покази, лайки й останні дописи.<br><a class="btn primary" href="#/channels">Мої канали</a></div></section>`;
+    let sel = st.length === 1 ? st[0].id : 'all', metric = 'followers';
+    const MET = {followers: ['Підписники', 'підписників'], impr: ['Покази (останні 20 дописів)', 'показів'], likes: ['Лайки (останні 20 дописів)', 'лайків'], posts: ['Дописи', 'дописів']};
+    const sum = (list, k) => list.reduce((a, c) => a + (k === 'impr' || k === 'likes' ? c.recent.reduce((s, r) => s + r[k === 'impr' ? 'impr' : 'likes'], 0) : c[k] || 0), 0);
+    const draw = () => {
+      const one = sel === 'all' ? null : st.find(c => c.id === sel), list = one ? [one] : st;
+      const ok = list.filter(c => !c.err || c.stats_t && (c.followers || c.history.length));
+      let h = `<div class="sec-h"><div class="tabs" id="chtabs">${st.length > 1 ? `<button data-c="all" class="${sel === 'all' ? 'on' : ''}">Усі акаунти</button>` : ''}${st.map(c => `<button data-c="${c.id}" class="${sel === c.id ? 'on' : ''}">${esc(c.username ? '@' + c.username : c.label)}</button>`).join('')}</div></div>`;
+      list.filter(c => c.err).forEach(c => { h += `<section class="card pad"><div class="sec-h"><b>${esc(c.label)}</b><span class="pill bad">помилка X</span></div><p class="hint">${esc(c.err)}</p><div class="btns"><a class="btn primary sm" href="/auth/x/login?id=${c.id}">Підключити X знову</a></div></section>`; });
+      if (!ok.length) { $('view').innerHTML = h + (STATS_BUSY ? '<div class="skel"></div>' : ''); bind(); return; }
+      h += `<div class="kpis">${Object.keys(MET).map(k => kpi(MET[k][0], fmt(sum(ok, k)), delta7(aggHistory(ok, k)), k === metric)).join('')}</div>
+        <section class="card chart"><div class="sec-h"><h2>Динаміка</h2><div class="tabs" id="mtabs">${Object.entries(MET).map(([k, m]) => `<button data-m="${k}" class="${k === metric ? 'on' : ''}">${m[0].replace(/ \(.*/, '')}</button>`).join('')}</div></div><div id="c2"></div>
+        <p class="hint" style="margin-top:6px;font-size:12.5px">Історія накопичується зі щоденних знімків від моменту підключення. Покази й лайки рахуються по останніх 20 дописах.</p></section>`;
+      if (one && !one.err) h += `<section class="card pad"><div class="sec-h"><div style="display:flex;gap:12px;align-items:center">${av(one.title || one.username, one.thumb, 'lg')}<div><b style="font-size:17px">${esc(one.title)}</b><div class="muted" style="font-size:13px">@${esc(one.username)} · підписок ${nf.format(one.following)} · оновлено ${ago(one.stats_t)}</div></div></div>
+        <div class="btns"><button class="btn sm" id="rf">↻ Оновити</button></div></div></section>`;
+      const posts = ok.flatMap(c => c.recent.map(r => ({...r, u: c.username}))).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 20);
+      if (posts.length) h += `<section class="card"><div class="pad" style="padding-bottom:6px"><h2>Останні дописи</h2></div><div class="list"><div class="lrow head vid"><span></span><span>Допис</span><span class="v">Покази</span><span class="v hide-m">Лайки</span><span class="v hide-m">Репости</span></div>` +
+        posts.map(r => `<a class="lrow vid" href="https://x.com/${esc(r.u || 'i')}/status/${esc(r.id)}" target="_blank" rel="noopener"><span>𝕏</span><span style="min-width:0"><b>${esc(r.text)}</b><small class="muted">${esc(r.at)}</small></span><span class="v act">${nf.format(r.impr)}</span><span class="v dim hide-m">${nf.format(r.likes)}</span><span class="v dim hide-m">${nf.format(r.reposts)}</span></a>`).join('') + '</div></section>';
+      $('view').innerHTML = h; bind();
+      if ($('c2')) chart($('c2'), aggHistory(ok, metric), MET[metric][1]);
+    };
+    const bind = () => {
+      document.querySelectorAll('#chtabs [data-c]').forEach(b => b.onclick = () => { sel = b.dataset.c; draw(); });
+      document.querySelectorAll('#mtabs [data-m]').forEach(b => b.onclick = () => { metric = b.dataset.m; draw(); });
+      if ($('rf')) $('rf').onclick = async () => {
+        $('rf').disabled = true;
+        try { const r = await api('/api/xstats/refresh?id=' + sel, {method: 'POST'}); if (r.error) toast(r.error); else toast('Оновлено'); st = (await api('/api/xstats')).channels; } catch (e) { toast(e.message); }
+        draw();
+      };
+    };
+    draw();
+    const wait = (await api('/api/xstats')).refreshing;
+    if (wait && busyTries++ < 4) { const t = setTimeout(() => { if (curView() === 'xstats') route(); }, 6000); cleanup = () => clearTimeout(t); } else busyTries = 0;
   }},
 
   top: {title: 'Топ каналів', async render(v) {

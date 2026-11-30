@@ -167,3 +167,78 @@ def fit_text(text, link=""):
     if len(text) > room:
         text = text[:room - 1].rstrip() + "…"
     return (text + " " + link).strip()
+
+
+# ---------- статистика акаунтів X ----------
+def init_db():
+    yt.db("CREATE TABLE IF NOT EXISTS x_stats(channel_id TEXT PRIMARY KEY, t BIGINT, err TEXT, data TEXT)")
+    yt.db("CREATE TABLE IF NOT EXISTS x_history(channel_id TEXT, day BIGINT, followers BIGINT, posts BIGINT, impr BIGINT, likes BIGINT, PRIMARY KEY(channel_id, day))")
+
+
+def refresh_stats(ch):
+    """Оновлює статистику акаунта X (2 запити до API) і пише денний знімок. Помилку зберігає в x_stats.err."""
+    now = int(time.time())
+    try:
+        tok = access_token(ch)
+        me = _get("/2/users/me?" + urllib.parse.urlencode({"user.fields": "public_metrics,profile_image_url,name,username"}), tok).get("data") or {}
+        if not me.get("id"):
+            raise RuntimeError("X не повернув дані акаунта")
+        pm = me.get("public_metrics") or {}
+        recent = []
+        try:
+            tw = _get(f"/2/users/{me['id']}/tweets?" + urllib.parse.urlencode(
+                {"max_results": 20, "exclude": "retweets,replies", "tweet.fields": "created_at,public_metrics"}), tok)
+            for t in tw.get("data") or []:
+                m = t.get("public_metrics") or {}
+                recent.append({"id": t["id"], "text": (t.get("text") or "")[:140], "at": (t.get("created_at") or "")[:10],
+                               "impr": int(m.get("impression_count", 0)), "likes": int(m.get("like_count", 0)),
+                               "reposts": int(m.get("retweet_count", 0)), "replies": int(m.get("reply_count", 0)),
+                               "quotes": int(m.get("quote_count", 0)), "bookmarks": int(m.get("bookmark_count", 0))})
+        except RuntimeError:
+            pass  # дані акаунта важливіші за список дописів
+        top = sorted(recent, key=lambda x: x["impr"], reverse=True)[:5]
+        data = {"id": me["id"], "username": me.get("username", ""), "name": me.get("name", ""),
+                "thumb": (me.get("profile_image_url") or "").replace("_normal", "_200x200"),
+                "followers": int(pm.get("followers_count", 0)), "following": int(pm.get("following_count", 0)),
+                "posts": int(pm.get("tweet_count", 0)), "recent": recent, "top": top}
+        yt.db("DELETE FROM x_stats WHERE channel_id=?", (ch["id"],))
+        yt.db("INSERT INTO x_stats(channel_id,t,err,data) VALUES(?,?,?,?)", (ch["id"], now, "", json.dumps(data)))
+        day = now // 86400
+        yt.db("DELETE FROM x_history WHERE channel_id=? AND day=?", (ch["id"], day))
+        yt.db("INSERT INTO x_history(channel_id,day,followers,posts,impr,likes) VALUES(?,?,?,?,?,?)",
+              (ch["id"], day, data["followers"], data["posts"], sum(r["impr"] for r in recent), sum(r["likes"] for r in recent)))
+        return ""
+    except Exception as e:
+        msg = str(e)[:200]
+        old = yt.db("SELECT data FROM x_stats WHERE channel_id=?", (ch["id"],))
+        yt.db("DELETE FROM x_stats WHERE channel_id=?", (ch["id"],))
+        yt.db("INSERT INTO x_stats(channel_id,t,err,data) VALUES(?,?,?,?)", (ch["id"], now, msg, old[0][0] if old else ""))
+        return msg
+
+
+def user_xstats(uid, history_days=90):
+    out = []
+    for c in yt.channels(uid):
+        if not c.get("x_refresh"):
+            continue
+        r = yt.db("SELECT t,err,data FROM x_stats WHERE channel_id=?", (c["id"],))
+        d = json.loads(r[0][2]) if r and r[0][2] else {}
+        hist = [{"day": a, "followers": f, "posts": p, "impr": i, "likes": l} for a, f, p, i, l in
+                yt.db("SELECT day,followers,posts,impr,likes FROM x_history WHERE channel_id=? AND day>? ORDER BY day",
+                      (c["id"], int(time.time()) // 86400 - history_days))]
+        out.append({"id": c["id"], "label": c["label"], "username": d.get("username") or c.get("x_name", ""), "title": d.get("name", ""),
+                    "thumb": d.get("thumb", ""), "followers": d.get("followers", 0), "following": d.get("following", 0),
+                    "posts": d.get("posts", 0), "recent": d.get("recent", []), "top": d.get("top", []),
+                    "stats_t": (r[0][0] if r else 0) or 0, "err": (r[0][1] if r else "") or "", "history": hist})
+    return out
+
+
+def stale_x(uid, older=6 * 3600):
+    """Канали користувача з підключеним X, статистику яких давно не оновлювали."""
+    res = []
+    for c in yt.channels(uid):
+        if c.get("x_refresh"):
+            r = yt.db("SELECT t FROM x_stats WHERE channel_id=?", (c["id"],))
+            if not r or time.time() - (r[0][0] or 0) > older:
+                res.append(c)
+    return res

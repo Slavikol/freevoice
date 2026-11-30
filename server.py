@@ -304,6 +304,21 @@ class H(BaseHTTPRequestHandler):
                 self._json(d)
             except RuntimeError as e:
                 self._json({"error": str(e)[:300]}, 502)
+        elif p.path == "/api/xstats":
+            u = yt.user_by_session(self._cookie("fv_s"))
+            if not u:
+                return self._json({"error": "login"}, 401)
+            stale = [c for c in xapi.stale_x(u["id"]) if "x" + c["id"] not in RUNNING]
+            if stale:  # оновлюємо у фоні (кожне оновлення = 2 платні запити до X, тому не частіше за раз на 6 год)
+                RUNNING.update("x" + c["id"] for c in stale)
+                def work(chs=stale):
+                    for c in chs:
+                        try:
+                            xapi.refresh_stats(c)
+                        finally:
+                            RUNNING.discard("x" + c["id"])
+                threading.Thread(target=work, daemon=True).start()
+            self._json({"channels": xapi.user_xstats(u["id"]), "refreshing": bool(stale) or any("x" + c["id"] in RUNNING for c in yt.channels(u["id"]))})
         elif p.path == "/api/stats":
             u = yt.user_by_session(self._cookie("fv_s"))
             if not u:
@@ -411,6 +426,15 @@ class H(BaseHTTPRequestHandler):
                 return self._json({"error": "Канал не знайдено"}, 404)
             yt.set_x(ch["id"], u["id"], "", "")
             self._json({"ok": True})
+        elif p.path == "/api/xstats/refresh":
+            u = yt.user_by_session(self._cookie("fv_s"))
+            ch = u and yt.channel(parse_qs(p.query).get("id", [""])[0], u["id"])
+            if not ch or not ch.get("x_refresh"):
+                return self._json({"error": "Канал не знайдено або X не підключено"}, 404)
+            if time.time() - REFRESH_LAST.get("x" + ch["id"], 0) < 300:
+                return self._json({"error": "Оновлювати статистику X можна раз на 5 хвилин (кожне оновлення платне)"}, 429)
+            REFRESH_LAST["x" + ch["id"]] = time.time()
+            self._json({"error": xapi.refresh_stats(ch)})
         elif p.path == "/api/ch/watch":
             u = yt.user_by_session(self._cookie("fv_s"))
             if not u:
@@ -555,6 +579,7 @@ class H(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     yt.init_db()
+    xapi.init_db()
     threading.Thread(target=_bg_refresh, daemon=True).start()
     print("Hivecast: http://localhost:8000")
     ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("PORT", 8000))), H).serve_forever()
