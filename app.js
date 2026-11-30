@@ -281,7 +281,7 @@ const VIEWS = {
           ${c.google ? `<span class="gtag">🔗 ${esc(c.google)}</span>` : ''}</div>
         <span class="pill ${c.connected ? 'ok' : 'bad'}">${c.connected ? '✓ підключено' : '⚠ не підключено'}</span></div>
         <div class="keybox"><small>🔑 Ключ каналу «${esc(c.label)}» — завантажує відео лише на цей канал</small><div class="keyrow"><input class="field" readonly value="${esc(c.key)}" onclick="this.select()"></div></div>
-        <div class="btns"><button class="btn sm" data-a="copy">Копіювати ключ</button><button class="btn sm" data-a="reset">Новий ключ</button><button class="btn sm" data-a="ren">Перейменувати</button><a class="btn sm" href="/auth/login?re=${c.id}">Підключити знову</a><button class="btn sm danger" data-a="del">Видалити</button></div></section>`; }).join('') ||
+        <div class="btns"><button class="btn sm" data-a="copy">Копіювати ключ</button><button class="btn sm" data-a="reset">Новий ключ</button><button class="btn sm" data-a="ren">Перейменувати</button><a class="btn sm" href="/auth/login?re=${c.id}">Підключити знову</a>${ME.xEnabled ? (c.x ? `<button class="btn sm" data-a="xoff" title="Відключити X">𝕏 @${esc(c.x)} ✓ відключити</button>` : `<a class="btn sm" href="/auth/x/login?id=${c.id}">𝕏 Підключити X</a>`) : ''}<button class="btn sm danger" data-a="del">Видалити</button></div></section>`; }).join('') ||
       `<section class="card"><div class="empty"><b>Ще немає каналів</b>Додайте перший канал нижче.</div></section>`) +
       `<section class="card pad"><h2>＋ Додати ще один канал</h2><label>Назва для себе<input id="nl" class="field" placeholder="Наприклад: Little Lantern (EN)"></label>
       <p class="hint">Після натискання відкриється вікно Google. Щоб підключити канал з <b>іншого акаунта</b>, натисніть «Використати інший акаунт» (або виберіть потрібний зі списку). Якщо в акаунта кілька каналів — оберіть потрібний у Google. Ми просимо лише дозвіл завантажувати відео та бачити статистику. <a href="/privacy">Політика конфіденційності</a></p><div class="btns"><button class="btn primary" id="add">Додати канал</button></div></section>`;
@@ -290,6 +290,7 @@ const VIEWS = {
       if (b.dataset.a === 'copy') { navigator.clipboard.writeText(c.key); b.textContent = 'Скопійовано ✓'; }
       if (b.dataset.a === 'reset' && confirm('Старий ключ цього каналу перестане працювати. Продовжити?')) { await api('/api/channel/reset?id=' + id, {method: 'POST'}); await loadMe(); route(); }
       if (b.dataset.a === 'ren') { const nn = prompt('Нова назва каналу', c.label); if (nn && nn.trim()) { await api('/api/channel/rename?id=' + id + '&label=' + encodeURIComponent(nn.trim()), {method: 'POST'}); STATS = null; await loadMe(); route(); } }
+      if (b.dataset.a === 'xoff' && confirm('Відключити X від каналу «' + c.label + '»?')) { await api('/api/channel/x/disconnect?id=' + id, {method: 'POST'}); await loadMe(); route(); }
       if (b.dataset.a === 'del' && confirm('Видалити канал «' + c.label + '» і його ключ?')) { await api('/api/channel/delete?id=' + id, {method: 'POST'}); STATS = null; await loadMe(); route(); }
     });
     $('add').onclick = () => { const l = $('nl').value.trim(); if (!l) { $('nl').focus(); return; } location.href = '/auth/login?add=1&label=' + encodeURIComponent(l); };
@@ -403,6 +404,9 @@ function mountUpload(v) {
   if (!chs.length) return v.innerHTML = `<section class="card"><div class="empty"><b>Немає підключених каналів</b>Підключіть канал YouTube, щоб завантажувати відео.<br><a class="btn primary" href="#/channels">Мої канали</a></div></section>`;
   v.appendChild($('t-upload').content.cloneNode(true));
   $('yt-ch').innerHTML = chs.map(c => `<option value="${c.id}">${esc(c.label)}${c.google ? ' — ' + esc(c.google) : ''}</option>`).join('');
+  const xSync = () => { const c = chs.find(x => x.id === $('yt-ch').value); const on = !!(c && c.x && ME.xEnabled);
+    $('x-box').hidden = !on; if (on) $('x-who').textContent = '(@' + c.x + ')'; else $('x-on').checked = false; $('x-tl').hidden = !$('x-on').checked; };
+  $('yt-ch').onchange = xSync; $('x-on').onchange = xSync; xSync();
   $('yt-thumb').onchange = e => { const f = e.target.files[0], p = $('yt-tp');
     if (!f) { p.style.backgroundImage = ''; p.innerHTML = '<span>Превʼю<br><small>16:9</small></span>'; return; }
     if (f.size > 2 * 1024 * 1024) { toast('Превʼю більше 2 МБ'); e.target.value = ''; return; }
@@ -434,13 +438,14 @@ function mountUpload(v) {
       const thumb = tf ? await ytUpload(tf) : '';
       const q = new URLSearchParams({up, title, channel: $('yt-ch').value, description: $('yt-desc').value, privacy: $('yt-priv').value});
       if (thumb) q.set('thumb', thumb);
+      if ($('x-on').checked) { q.set('x', '1'); if ($('x-text').value.trim()) q.set('xtext', $('x-text').value.trim()); }
       if ($('yt-at').value) q.set('publishAt', new Date($('yt-at').value).toISOString());
       const d = await api('/api/publish?' + q, {method: 'POST'});
       for (;;) {
         await new Promise(x => setTimeout(x, 3000));
         const s = await api('/api/job?id=' + d.job);
         if (s.status === 'error') throw new Error(s.error);
-        if (s.status === 'done') { $('yt-prog').firstElementChild.style.width = '100%'; $('yt-st').innerHTML = (s.warn ? '⚠ ' + esc(s.warn) + '<br>' : '') + '✅ Завантажено: <a target="_blank" rel="noopener" href="https://studio.youtube.com/video/' + esc(s.video) + '/edit">відкрити в YouTube Studio</a>'; STATS_T = 0; break; }
+        if (s.status === 'done') { $('yt-prog').firstElementChild.style.width = '100%'; $('yt-st').innerHTML = (s.warn ? '⚠ ' + esc(s.warn) + '<br>' : '') + (s.xwarn ? '⚠ ' + esc(s.xwarn) + '<br>' : '') + '✅ Завантажено: <a target="_blank" rel="noopener" href="https://studio.youtube.com/video/' + esc(s.video) + '/edit">відкрити в YouTube Studio</a>' + (s.x ? ' · <a target="_blank" rel="noopener" href="' + esc(s.x) + '">допис у X</a>' : ''); STATS_T = 0; break; }
         $('yt-prog').firstElementChild.style.width = (50 + (s.progress || 0) * 50) + '%';
         $('yt-st').textContent = '⏳ Відправка в YouTube… ' + Math.round((s.progress || 0) * 100) + '%';
       }

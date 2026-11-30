@@ -2,6 +2,7 @@ import asyncio, json, os, re, secrets, shutil, tempfile, threading, time, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote, unquote
 import yt
+import xapi
 import edge_tts
 
 MAX_UPLOAD = 2 * 1024 * 1024 * 1024  # 2 ГБ
@@ -14,6 +15,7 @@ PRIVACY = (
     "<p>Hivecast дозволяє увійти через Google і завантажувати ваші відео на ваш канал YouTube.</p>"
     "<p><b>Що ми зберігаємо:</b> ваш email і ідентифікатор Google, токен доступу для завантаження відео, особистий ключ сервісу. "
     "Відеофайли зберігаються тимчасово на сервері лише на час завантаження в YouTube і потім видаляються.</p>"
+    "<p><b>X (Twitter):</b> якщо ви самі підключите акаунт X, ми зберігаємо токен доступу й публікуємо від вашого імені лише ті відео й тексти, які ви вказали. Відключити можна кнопкою на сторінці «Мої канали» або в налаштуваннях X.</p>"
     "<p><b>Що ми робимо з доступом:</b> дозвіл «завантаження» використовується лише щоб завантажувати відео, які ви самі вказали. "
     "Дозвіл «перегляд» (youtube.readonly) використовується лише щоб показати вам статистику вашого каналу: підписники, перегляди, "
     "кількість відео та перелік останніх відео. Ми не змінюємо й не видаляємо ваші відео і не передаємо дані третім особам.</p>"
@@ -234,21 +236,44 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 print("login error:", e)
                 self._redirect("/?yt=error")
+        elif p.path == "/auth/x/login":
+            u = yt.user_by_session(self._cookie("fv_s"))
+            cid = parse_qs(p.query).get("id", [""])[0]
+            if not xapi.enabled():
+                return self._send(501, "X не налаштовано на сервері (немає X_CLIENT_ID)".encode(), "text/plain; charset=utf-8")
+            if not u or u["status"] != "approved" or not yt.channel(cid, u["id"]):
+                return self._redirect("/#/channels")
+            st, (ver, chal) = secrets.token_urlsafe(16), xapi.pkce()
+            self._redirect(xapi.login_url(st, chal), [self._setcookie("fv_xs", st, 600), self._setcookie("fv_xv", ver, 600), self._setcookie("fv_xc", cid, 600)])
+        elif p.path == "/auth/x/callback":
+            q = {k: v[0] for k, v in parse_qs(p.query).items()}
+            u = yt.user_by_session(self._cookie("fv_s"))
+            clear = [self._setcookie(n, "", 0) for n in ("fv_xs", "fv_xv", "fv_xc")]
+            cid = re.sub(r"[^0-9a-f]", "", self._cookie("fv_xc"))
+            if not u or q.get("error") or not q.get("code") or q.get("state") != self._cookie("fv_xs") or not yt.channel(cid, u["id"]):
+                return self._redirect("/?x=denied#/channels", clear)
+            try:
+                info = xapi.finish_login(q["code"], self._cookie("fv_xv"))
+                yt.set_x(cid, u["id"], info["refresh_token"], info["username"])
+                self._redirect("/?x=ok#/channels", clear)
+            except Exception as e:
+                print("x login error:", e)
+                self._redirect("/?x=error#/channels", clear)
         elif p.path == "/api/me":
             u, ch = self._auth()
             ok = bool(u and u["status"] == "approved")
             chs = ([ch] if ch else (yt.channels(u["id"]) if u else [])) if ok else []
-            self._json({"enabled": yt.enabled(),
+            self._json({"enabled": yt.enabled(), "xEnabled": xapi.enabled(),
                         "user": ({"email": u["email"], "status": u["status"], "admin": u["admin"],
                                   "pending": yt.pending_count() if (ok and u["admin"]) else 0,
                                   "channels": [{"id": c["id"], "label": c["label"], "key": c["api_key"], "connected": bool(c["refresh_token"]),
-                                                "google": c.get("google_email", "")} for c in chs]} if u else None)})
+                                                "google": c.get("google_email", ""), "x": c.get("x_name") if c.get("x_refresh") else ""} for c in chs]} if u else None)})
         elif p.path == "/api/job":
             u = self._user()
             j = JOBS.get(parse_qs(p.query).get("id", [""])[0])
             if not u or not j or j["uid"] != u["id"]:
                 return self._json({"status": "error", "error": "Завдання не знайдено"}, 404)
-            self._json({k: j[k] for k in ("status", "error", "video", "progress", "warn")})
+            self._json({k: j[k] for k in ("status", "error", "video", "progress", "warn", "x", "xwarn")})
         elif p.path == "/demo" and os.environ.get("FV_DEMO") == "1":
             self._redirect("/#/overview", [self._setcookie("fv_s", open(os.path.join(ROOT, ".demo_token")).read().strip(), 86400)])
         elif p.path == "/api/admin/users":
@@ -379,6 +404,13 @@ class H(BaseHTTPRequestHandler):
             else:
                 return self._json({"error": "bad action"}, 400)
             self._json({"ok": True})
+        elif p.path == "/api/channel/x/disconnect":
+            u = yt.user_by_session(self._cookie("fv_s"))
+            ch = u and yt.channel(parse_qs(p.query).get("id", [""])[0], u["id"])
+            if not ch:
+                return self._json({"error": "Канал не знайдено"}, 404)
+            yt.set_x(ch["id"], u["id"], "", "")
+            self._json({"ok": True})
         elif p.path == "/api/ch/watch":
             u = yt.user_by_session(self._cookie("fv_s"))
             if not u:
@@ -481,8 +513,12 @@ class H(BaseHTTPRequestHandler):
         for k, j in list(JOBS.items()):  # прибираємо старі завдання
             if time.time() - j["t"] > 3600:
                 JOBS.pop(k, None)
+        want_x = q.get("x") == "1"
+        if want_x and not ch.get("x_refresh"):
+            return self._json({"error": f"X не підключено для каналу «{ch['label']}». Підключіть його в «Мої канали»"}, 400)
+        xtext = q.get("xtext", "").strip() or title
         jid = uuid.uuid4().hex
-        j = JOBS[jid] = {"uid": u["id"], "status": "work", "error": "", "video": "", "progress": 0, "warn": "", "t": time.time()}
+        j = JOBS[jid] = {"uid": u["id"], "status": "work", "error": "", "video": "", "progress": 0, "warn": "", "x": "", "xwarn": "", "t": time.time()}
         def task():
             try:
                 tok = yt.access_token(ch)
@@ -497,6 +533,15 @@ class H(BaseHTTPRequestHandler):
                         yt.set_thumbnail(j["video"], tok, open(tp, "rb").read())
                     except Exception as e:
                         j["warn"] = "Відео завантажено, але превʼю не встановлено: " + str(e)[:200]
+                if want_x:  # X: окремий збій не скасовує вже завантажене відео в YouTube
+                    try:
+                        link = "https://youtu.be/" + j["video"] if (q.get("privacy", "private") == "public" and not q.get("publishAt")) else ""
+                        xt = xapi.access_token(ch)
+                        mid = xapi.upload_video(src, xt)
+                        tid = xapi.post(xt, xapi.fit_text(xtext, link), mid)
+                        j["x"] = f"https://x.com/{ch.get('x_name') or 'i'}/status/{tid}" if tid else ""
+                    except Exception as e:
+                        j["xwarn"] = "Відео завантажено в YouTube, але в X не опубліковано: " + str(e)[:200]
                 j["status"] = "done"
             except Exception as e:
                 j["status"], j["error"] = "error", str(e)[:300]

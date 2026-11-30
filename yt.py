@@ -68,7 +68,7 @@ def init_db():
     for col in ("yt_id TEXT DEFAULT ''", "yt_title TEXT DEFAULT ''", "yt_thumb TEXT DEFAULT ''", "yt_handle TEXT DEFAULT ''",
                 "subs BIGINT DEFAULT 0", "views BIGINT DEFAULT 0", "videos BIGINT DEFAULT 0", "hidden_subs INTEGER DEFAULT 0",
                 "recent TEXT DEFAULT ''", "stats_t BIGINT DEFAULT 0", "stats_err TEXT DEFAULT ''", "public INTEGER DEFAULT 1",
-                "google_email TEXT DEFAULT ''", "top_videos TEXT DEFAULT ''"):
+                "google_email TEXT DEFAULT ''", "top_videos TEXT DEFAULT ''", "x_refresh TEXT DEFAULT ''", "x_name TEXT DEFAULT ''"):
         try:
             db("ALTER TABLE channels ADD COLUMN " + col)
         except Exception:
@@ -92,11 +92,12 @@ def init_db():
         if key and not db("SELECT id FROM channels WHERE user_id=?", (uid,)):
             add_channel(uid, "Канал 1", rt or "", api_key=key)
 
-CH_COLS = "id,user_id,label,refresh_token,api_key,google_email"
+CH_COLS = "id,user_id,label,refresh_token,api_key,google_email,x_refresh,x_name"
 
 def _ch(r):
     return {"id": r[0], "user_id": r[1], "label": r[2], "refresh_token": r[3], "api_key": r[4],
-            "google_email": (r[5] if len(r) > 5 else "") or ""} if r else None
+            "google_email": (r[5] if len(r) > 5 else "") or "",
+            "x_refresh": (r[6] if len(r) > 6 else "") or "", "x_name": (r[7] if len(r) > 7 else "") or ""} if r else None
 
 def channels(uid):
     return [_ch(r) for r in db(f"SELECT {CH_COLS} FROM channels WHERE user_id=? ORDER BY created", (uid,))]
@@ -128,6 +129,15 @@ def reset_channel_key(cid, uid):
 
 def delete_channel(cid, uid):
     db("DELETE FROM channels WHERE id=? AND user_id=?", (cid, uid))
+
+def set_x(cid, uid, refresh, name):
+    db("UPDATE channels SET x_refresh=?, x_name=? WHERE id=? AND user_id=?", (refresh, name, cid, uid))
+
+def save_x_refresh(cid, refresh):
+    db("UPDATE channels SET x_refresh=? WHERE id=?", (refresh, cid))
+
+def forget_x(cid):
+    db("UPDATE channels SET x_refresh='' WHERE id=?", (cid,))
 
 def forget_channel(cid):
     db("UPDATE channels SET refresh_token='' WHERE id=?", (cid,))
