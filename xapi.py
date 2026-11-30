@@ -233,7 +233,7 @@ def user_xstats(uid, history_days=90):
     return out
 
 
-def stale_x(uid, older=6 * 3600):
+def stale_x(uid, older=3600):
     """Канали користувача з підключеним X, статистику яких давно не оновлювали."""
     res = []
     for c in yt.channels(uid):
@@ -242,3 +242,35 @@ def stale_x(uid, older=6 * 3600):
             if not r or time.time() - (r[0][0] or 0) > older:
                 res.append(c)
     return res
+
+
+def all_stale_x(older=3300):
+    """Усі канали з підключеним X (усіх користувачів), статистику яких не оновлювали більше `older` секунд."""
+    res = []
+    for r in yt.db("SELECT id FROM channels WHERE x_refresh<>''"):
+        t = yt.db("SELECT t FROM x_stats WHERE channel_id=?", (r[0],))
+        if not t or time.time() - (t[0][0] or 0) > older:
+            c = yt._ch((yt.db(f"SELECT {yt.CH_COLS} FROM channels WHERE id=?", (r[0],)) or [None])[0])
+            if c:
+                res.append(c)
+    return res
+
+
+def leaderboard(sort="followers", limit=50):
+    """Рейтинг акаунтів X спільноти (лише канали, які дозволили показ у рейтингу)."""
+    rows = yt.db("SELECT s.data FROM x_stats s JOIN channels c ON c.id=s.channel_id WHERE c.x_refresh<>'' AND c.public=1 AND s.data<>''")
+    best = {}
+    for (raw,) in rows:
+        d = json.loads(raw)
+        if not d.get("id"):
+            continue
+        d["impr"] = sum(r["impr"] for r in d.get("recent", []))
+        d["likes"] = sum(r["likes"] for r in d.get("recent", []))
+        d.pop("recent", None); d.pop("top", None)
+        if d["id"] not in best or d["followers"] > best[d["id"]]["followers"]:
+            best[d["id"]] = d
+    key = sort if sort in ("followers", "impr", "likes", "posts") else "followers"
+    top = sorted(best.values(), key=lambda x: x.get(key, 0), reverse=True)[:limit]
+    totals = {"accounts": len(best), "followers": sum(x["followers"] for x in best.values()),
+              "impr": sum(x["impr"] for x in best.values()), "likes": sum(x["likes"] for x in best.values())}
+    return top, totals

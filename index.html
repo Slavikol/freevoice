@@ -89,9 +89,10 @@
         <p class="hint" style="font-size:12.5px">JPG або PNG до 2 МБ, ідеально 1280×720. YouTube приймає власні превʼю лише на підтверджених каналах (<a target="_blank" rel="noopener" href="https://www.youtube.com/verify">youtube.com/verify</a>).</p></div>
     </div>
     <label>Запланувати публікацію (необов'язково) <input type="datetime-local" id="yt-at" class="field"></label>
-    <div id="x-box" hidden><label class="check" style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="x-on"> <span>Також опублікувати в X <small id="x-who"></small></span></label>
-      <label id="x-tl" hidden>Текст допису в X (до 280 символів; якщо порожньо, береться заголовок) <textarea id="x-text" class="field" rows="3" maxlength="260"></textarea></label></div>
-    <div class="btns"><button class="btn primary" id="yt-go">▶ Завантажити в YouTube</button></div>
+    <div id="x-box" hidden><label class="check" style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="x-on"> <span>Також опублікувати в X разом із YouTube <small id="x-who"></small></span></label>
+      <label>Текст допису в X (до 280 символів; для «Тільки в X» обовʼязковий, разом із YouTube: якщо порожньо, береться заголовок) <textarea id="x-text" class="field" rows="3" maxlength="260"></textarea></label>
+      <label>Посилання в дописі (необовʼязково, наприклад на YouTube) <input id="x-link" class="field" placeholder="https://youtu.be/…"></label></div>
+    <div class="btns"><button class="btn primary" id="yt-go">▶ Завантажити в YouTube</button><button class="btn" id="x-go" hidden>𝕏 Тільки в X</button></div>
     <div class="progress" id="yt-prog" hidden><i></i></div>
     <div class="status" id="yt-st"></div>
   </section>

@@ -258,15 +258,32 @@ const VIEWS = {
   }},
 
   top: {title: 'Топ каналів', async render(v) {
-    let sort = 'subs';
+    let sort = 'subs', plat = 'yt', xsort = 'followers';
     const mineSet = async () => new Set(uniq((await getStats().catch(() => null)) || []).map(c => c.yt_id));
     const mine = await mineSet();
+    const mineX = new Set(ME.user ? ME.user.channels.filter(c => c.x).map(c => c.x.toLowerCase()) : []);
+    const switcher = () => `<div class="sec-h"><div class="tabs" id="plat"><button data-p="yt" class="${plat === 'yt' ? 'on' : ''}">▶ YouTube</button><button data-p="x" class="${plat === 'x' ? 'on' : ''}">𝕏 X</button></div></div>`;
+    const bindPlat = () => document.querySelectorAll('#plat [data-p]').forEach(b => b.onclick = () => { plat = b.dataset.p; draw(); });
+    const drawX = async () => {
+      const d = await api('/api/xtop?sort=' + xsort), t = d.totals;
+      const SORTS = [['followers', 'Підписники'], ['impr', 'Покази'], ['likes', 'Лайки'], ['posts', 'Дописи']];
+      v.innerHTML = switcher() + `<div class="kpis">${kpi('Акаунтів у рейтингу', nf.format(t.accounts))}${kpi('Підписників разом', fmt(t.followers), undefined, 1)}${kpi('Показів разом', fmt(t.impr))}${kpi('Лайків разом', fmt(t.likes))}</div>
+        <section class="card"><div class="pad" style="padding-bottom:10px"><div class="sec-h"><h2>♛ Рейтинг акаунтів X</h2><div class="tabs" id="st">${SORTS.map(([k, n]) => `<button data-s="${k}" class="${k === xsort ? 'on' : ''}">${n}</button>`).join('')}</div></div></div>
+        ${d.top.length ? `<div class="list"><div class="lrow head"><span class="n">#</span><span>Акаунт</span><span class="v">${SORTS.find(x => x[0] === xsort)[1]}</span><span class="v hide-m">Підписники</span><span class="v hide-m">Дописи</span></div>` +
+          d.top.map((c, i) => `<a class="lrow ${mineX.has((c.username || '').toLowerCase()) ? 'me' : ''}" href="https://x.com/${esc(c.username)}" target="_blank" rel="noopener"><span class="n ${i < 3 ? 'm' + (i + 1) : ''}">${i + 1}</span><span class="nm">${av(c.name || c.username, c.thumb)}<span style="min-width:0"><b>${esc(c.name || c.username)}</b><small>@${esc(c.username)}</small></span></span><span class="v act">${nf.format(c[xsort] || 0)}</span><span class="v dim hide-m">${nf.format(c.followers)}</span><span class="v dim hide-m">${nf.format(c.posts)}</span></a>`).join('') + '</div>'
+          : `<div class="empty"><b>Тут поки порожньо</b>Підключіть свій X до каналу в «Мої канали» — і ви будете в рейтингу.${ME.user ? '<br><a class="btn primary" href="#/channels">Мої канали</a>' : ''}</div>`}</section>
+        <p class="hint">У рейтингу лише публічні дані акаунтів X, підключених до Hivecast. Покази й лайки рахуються по останніх 20 дописах. Приховати канал із рейтингу можна на вкладці «Статистика YouTube» («Видно в рейтингу»): це працює для обох платформ.</p>`;
+      bindPlat();
+      document.querySelectorAll('#st [data-s]').forEach(b => b.onclick = () => { xsort = b.dataset.s; draw(); });
+    };
     const draw = async () => {
+      if (plat === 'x') return drawX();
       const d = await api('/api/top?sort=' + sort), t = d.totals;
-      v.innerHTML = `<div class="kpis">${kpi('Каналів у рейтингу', nf.format(t.channels))}${kpi('Підписників разом', fmt(t.subs), undefined, 1)}${kpi('Переглядів разом', fmt(t.views))}${kpi('Відео разом', fmt(t.videos))}</div>
+      v.innerHTML = switcher() + `<div class="kpis">${kpi('Каналів у рейтингу', nf.format(t.channels))}${kpi('Підписників разом', fmt(t.subs), undefined, 1)}${kpi('Переглядів разом', fmt(t.views))}${kpi('Відео разом', fmt(t.videos))}</div>
         <section class="card"><div class="pad" style="padding-bottom:10px"><div class="sec-h"><h2>♛ Рейтинг каналів спільноти</h2><div class="tabs" id="st">${[['subs', 'Підписники'], ['views', 'Перегляди'], ['videos', 'Відео']].map(([k, n]) => `<button data-s="${k}" class="${k === sort ? 'on' : ''}">${n}</button>`).join('')}</div></div></div>
         ${d.top.length ? topRows(d.top, mine, sort) : `<div class="empty"><b>Тут поки порожньо</b>Підключіть свій YouTube-канал — і ви будете першим у рейтингу.${ME.user ? '<br><a class="btn primary" href="#/channels">Підключити канал</a>' : (ME.enabled ? '<br><a class="btn primary" href="/auth/login">Увійти через Google</a>' : '')}</div>`}</section>
-        <p class="hint">У рейтингу — лише публічні дані каналів, підключених до Hivecast. Свій канал можна сховати в розділі «Статистика».</p>`;
+        <p class="hint">У рейтингу — лише публічні дані каналів, підключених до Hivecast. Свій канал можна сховати в розділі «Статистика YouTube».</p>`;
+      bindPlat();
       document.querySelectorAll('#st [data-s]').forEach(b => b.onclick = () => { sort = b.dataset.s; draw(); });
     };
     await draw();
@@ -444,7 +461,7 @@ function mountUpload(v) {
   v.appendChild($('t-upload').content.cloneNode(true));
   $('yt-ch').innerHTML = chs.map(c => `<option value="${c.id}">${esc(c.label)}${c.google ? ' — ' + esc(c.google) : ''}</option>`).join('');
   const xSync = () => { const c = chs.find(x => x.id === $('yt-ch').value); const on = !!(c && c.x && ME.xEnabled);
-    $('x-box').hidden = !on; if (on) $('x-who').textContent = '(@' + c.x + ')'; else $('x-on').checked = false; $('x-tl').hidden = !$('x-on').checked; };
+    $('x-box').hidden = !on; $('x-go').hidden = !on; if (on) $('x-who').textContent = '(@' + c.x + ')'; else $('x-on').checked = false; };
   $('yt-ch').onchange = xSync; $('x-on').onchange = xSync; xSync();
   $('yt-thumb').onchange = e => { const f = e.target.files[0], p = $('yt-tp');
     if (!f) { p.style.backgroundImage = ''; p.innerHTML = '<span>Превʼю<br><small>16:9</small></span>'; return; }
@@ -490,6 +507,27 @@ function mountUpload(v) {
       }
     } catch (e) { $('yt-st').textContent = '❌ ' + e.message; }
     finally { $('yt-go').disabled = false; }
+  };
+  $('x-go').onclick = async () => {
+    const f = $('yt-file').files[0], text = $('x-text').value.trim();
+    if (!f) { $('yt-st').textContent = 'Оберіть відеофайл'; return; }
+    if (!text) { $('yt-st').textContent = 'Напишіть текст допису в X'; $('x-text').focus(); return; }
+    $('x-go').disabled = $('yt-go').disabled = true; $('yt-prog').hidden = false;
+    try {
+      const up = await ytUpload(f);
+      const q = new URLSearchParams({up, channel: $('yt-ch').value, xtext: text});
+      if ($('x-link').value.trim()) q.set('link', $('x-link').value.trim());
+      const d = await api('/api/xpost?' + q, {method: 'POST'});
+      for (;;) {
+        await new Promise(x => setTimeout(x, 3000));
+        const s = await api('/api/job?id=' + d.job);
+        if (s.status === 'error') throw new Error(s.error);
+        if (s.status === 'done') { $('yt-prog').firstElementChild.style.width = '100%'; $('yt-st').innerHTML = '✅ Опубліковано в X' + (s.x ? ': <a target="_blank" rel="noopener" href="' + esc(s.x) + '">відкрити допис</a>' : ''); break; }
+        $('yt-prog').firstElementChild.style.width = (50 + (s.progress || 0) * 50) + '%';
+        $('yt-st').textContent = '⏳ Відправка в X… ' + Math.round((s.progress || 0) * 100) + '%';
+      }
+    } catch (e) { $('yt-st').textContent = '❌ ' + e.message; }
+    finally { $('x-go').disabled = $('yt-go').disabled = false; }
   };
 }
 

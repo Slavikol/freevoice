@@ -43,7 +43,8 @@ def cached(key, fn):
     return v
 
 def _bg_refresh():
-    """Кожні 10 хв: знімки каналів у стеженні (раз на ~годину), статистика каналів користувачів (раз на 6 год), чистка старих знімків."""
+    """Кожні 10 хв: знімки каналів у стеженні (раз на ~годину). Щогодини: статистика всіх підключених каналів YouTube і акаунтів X. Раз на добу: чистка старих знімків.
+    Увага: на безкоштовному Render сервер засинає без відвідувань, тоді оновлення відбувається, щойно хтось відкриє сайт."""
     n = 0
     while True:
         time.sleep(600)
@@ -55,9 +56,11 @@ def _bg_refresh():
                         yt.light_snapshot(cid)
                     except Exception as e:
                         print("snapshot", cid, e)
-            if n % 3 == 0:
-                for ch in yt.stale_channels(None, 6 * 3600):
+            if n % 6 == 0:
+                for ch in yt.stale_channels(None, 3300):
                     yt.refresh_stats(ch)
+                for ch in xapi.all_stale_x(3300):
+                    xapi.refresh_stats(ch)
             if n % 144 == 0:
                 yt.prune_snaps()
         except Exception as e:
@@ -304,12 +307,18 @@ class H(BaseHTTPRequestHandler):
                 self._json(d)
             except RuntimeError as e:
                 self._json({"error": str(e)[:300]}, 502)
+        elif p.path == "/api/xtop":
+            sort = parse_qs(p.query).get("sort", ["followers"])[0]
+            def buildx():
+                top, totals = xapi.leaderboard(sort)
+                return {"top": top, "totals": totals}, 60
+            self._json(cached(("xtop", sort), buildx))
         elif p.path == "/api/xstats":
             u = yt.user_by_session(self._cookie("fv_s"))
             if not u:
                 return self._json({"error": "login"}, 401)
             stale = [c for c in xapi.stale_x(u["id"]) if "x" + c["id"] not in RUNNING]
-            if stale:  # оновлюємо у фоні (кожне оновлення = 2 платні запити до X, тому не частіше за раз на 6 год)
+            if stale:  # оновлюємо у фоні (кожне оновлення = 2 платні запити до X, тому не частіше за раз на годину)
                 RUNNING.update("x" + c["id"] for c in stale)
                 def work(chs=stale):
                     for c in chs:
@@ -469,7 +478,7 @@ class H(BaseHTTPRequestHandler):
                 return self._json({"error": "Оновлювати можна раз на хвилину"}, 429)
             REFRESH_LAST[ch["id"]] = time.time()
             self._json({"error": yt.refresh_stats(ch)})
-        elif p.path in ("/api/channel/reset", "/api/channel/delete", "/api/up", "/api/publish"):
+        elif p.path in ("/api/channel/reset", "/api/channel/delete", "/api/up", "/api/publish", "/api/xpost"):
             u, kch = self._auth()
             if not u:
                 return self._json({"error": "Потрібно увійти (або вказати ключ)"}, 401)
@@ -481,6 +490,8 @@ class H(BaseHTTPRequestHandler):
                     yt.delete_channel(cid, u["id"]); self._json({"ok": True})
                 elif p.path == "/api/up":
                     self._chunk(p, u)
+                elif p.path == "/api/xpost":
+                    self._xpost(p, u, kch)
                 else:
                     self._publish(p, u, kch)
             except Exception as e:
@@ -513,6 +524,48 @@ class H(BaseHTTPRequestHandler):
             shutil.rmtree(d, ignore_errors=True)
             return self._json({"error": "Файл завеликий (макс. 2 ГБ)"}, 400)
         self._json({"ok": True})
+
+    def _xpost(self, p, u, kch):
+        """Публікація відео лише в X (без YouTube)."""
+        q = {k: v[0] for k, v in parse_qs(p.query).items()}
+        uid = q.get("up", "")
+        src = os.path.join(tempfile.gettempdir(), "fvup_" + uid, "in.bin")
+        if not re.fullmatch(r"[0-9a-f]{32}", uid) or not os.path.exists(src):
+            return self._json({"error": "Файл не завантажено, спробуйте ще раз"}, 400)
+        ch = kch or yt.channel(q.get("channel", ""), u["id"])
+        if not ch:
+            chs = yt.channels(u["id"])
+            ch = chs[0] if len(chs) == 1 else None
+        if not ch:
+            return self._json({"error": "Оберіть канал"}, 400)
+        if not ch.get("x_refresh"):
+            return self._json({"error": f"X не підключено для каналу «{ch['label']}». Підключіть його в «Мої канали»"}, 400)
+        text = " ".join(q.get("xtext", "").split())
+        if not text:
+            return self._json({"error": "Напишіть текст допису"}, 400)
+        link = q.get("link", "").strip()
+        if link and not re.fullmatch(r"https?://[^\s]{4,300}", link):
+            link = ""
+        for k, j in list(JOBS.items()):
+            if time.time() - j["t"] > 3600:
+                JOBS.pop(k, None)
+        jid = uuid.uuid4().hex
+        j = JOBS[jid] = {"uid": u["id"], "status": "work", "error": "", "video": "", "progress": 0, "warn": "", "x": "", "xwarn": "", "t": time.time()}
+        def task():
+            try:
+                xt = xapi.access_token(ch)
+                def prog(x): j["progress"] = round(x, 3)
+                mid = xapi.upload_video(src, xt, prog)
+                tid = xapi.post(xt, xapi.fit_text(text, link), mid)
+                j["x"] = f"https://x.com/{ch.get('x_name') or 'i'}/status/{tid}" if tid else ""
+                j["status"] = "done"
+            except Exception as e:
+                j["status"], j["error"] = "error", str(e)[:300]
+            finally:
+                shutil.rmtree(os.path.dirname(src), ignore_errors=True)
+                j["t"] = time.time()
+        threading.Thread(target=task, daemon=True).start()
+        self._json({"job": jid})
 
     def _publish(self, p, u, kch):
         q = {k: v[0] for k, v in parse_qs(p.query).items()}
