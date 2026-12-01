@@ -1,7 +1,9 @@
 services:
   - type: web
-    name: freevoice
-    runtime: python
-    plan: free
-    buildCommand: pip install -r requirements.txt
-    startCommand: python server.py
+    name: pdr-test
+    runtime: static
+    staticPublishPath: .
+    headers:
+      - path: /sw.js
+        name: Cache-Control
+        value: no-cache
