@@ -271,6 +271,15 @@ class H(BaseHTTPRequestHandler):
                                   "pending": yt.pending_count() if (ok and u["admin"]) else 0,
                                   "channels": [{"id": c["id"], "label": c["label"], "key": c["api_key"], "connected": bool(c["refresh_token"]),
                                                 "google": c.get("google_email", ""), "x": c.get("x_name") if c.get("x_refresh") else ""} for c in chs]} if u else None)})
+        elif p.path == "/api/tasks":
+            u = self._user()
+            q = {k: v[0] for k, v in parse_qs(p.query).items()}
+            if q.get("date"):
+                self._json({"tasks": yt.tasks_list(u["id"], date=q["date"])})
+            elif q.get("from") and q.get("to"):
+                self._json({"tasks": yt.tasks_list(u["id"], date_from=q["from"], date_to=q["to"])})
+            else:
+                self._json({"tasks": yt.tasks_list(u["id"])})
         elif p.path == "/api/job":
             u = self._user()
             j = JOBS.get(parse_qs(p.query).get("id", [""])[0])
@@ -385,7 +394,35 @@ class H(BaseHTTPRequestHandler):
                 return self._json({"error": "bad request"}, 400)
         if not self._gate(p):
             return
-        if p.path == "/api/tts":
+        if p.path == "/api/tasks":
+            u = self._user()
+            try:
+                d = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+                date = (d.get("date") or "").strip()
+                title = (d.get("title") or "").strip()
+                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) or not title:
+                    return self._json({"error": "потрібні date (YYYY-MM-DD) і title"}, 400)
+                self._json(yt.task_add(u["id"], date, d.get("project", ""), title, d.get("action", "")))
+            except Exception as e:
+                self._json({"error": str(e)[:300]}, 400)
+        elif p.path == "/api/tasks/update":
+            u = self._user()
+            q = {k: v[0] for k, v in parse_qs(p.query).items()}
+            try:
+                d = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0)))) if self.headers.get("Content-Length", "0") != "0" else {}
+            except Exception:
+                d = {}
+            t = yt.task_update(u["id"], q.get("id", ""), d)
+            if not t:
+                return self._json({"error": "Задачу не знайдено"}, 404)
+            self._json(t)
+        elif p.path == "/api/tasks/delete":
+            u = self._user()
+            q = {k: v[0] for k, v in parse_qs(p.query).items()}
+            if not yt.task_delete(u["id"], q.get("id", "")):
+                return self._json({"error": "Задачу не знайдено"}, 404)
+            self._json({"ok": True})
+        elif p.path == "/api/tts":
             try:
                 d = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 text = d["text"][:20000]

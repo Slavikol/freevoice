@@ -87,6 +87,8 @@ def init_db():
             db("UPDATE users SET is_admin=1, status='approved' WHERE id=?", (old[0][0],))
     db("CREATE TABLE IF NOT EXISTS snaps(channel_id TEXT, t BIGINT, subs BIGINT, views BIGINT, videos BIGINT, vids TEXT, PRIMARY KEY(channel_id, t))")
     db("CREATE TABLE IF NOT EXISTS watch(user_id TEXT, channel_id TEXT, title TEXT, thumb TEXT, added BIGINT, PRIMARY KEY(user_id, channel_id))")
+    db("CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, user_id TEXT, date TEXT, project TEXT, title TEXT, action TEXT, "
+       "status TEXT DEFAULT 'plan', note TEXT DEFAULT '', created BIGINT, updated BIGINT)")
     # міграція: старий єдиний ключ користувача стає першим каналом
     for uid, rt, key in db("SELECT id,refresh_token,api_key FROM users"):
         if key and not db("SELECT id FROM channels WHERE user_id=?", (uid,)):
@@ -463,6 +465,53 @@ def messages_after(after, uid, limit=80):
     else:
         rows = list(reversed(db("SELECT id,user_id,nick,text,created FROM messages ORDER BY id DESC LIMIT ?", (limit,))))
     return [{"id": r[0], "nick": r[2], "text": r[3], "at": r[4], "me": r[1] == uid} for r in rows]
+
+
+# ---------- графік задач (по днях, спільний для всіх проєктів користувача) ----------
+TASK_COLS = "id,user_id,date,project,title,action,status,note,created,updated"
+TASK_STATUSES = {"plan", "done", "failed", "skipped"}
+
+def _task(r):
+    return {"id": r[0], "date": r[2], "project": r[3] or "", "title": r[4], "action": r[5] or "",
+            "status": r[6] or "plan", "note": r[7] or "", "created": r[8], "updated": r[9]} if r else None
+
+def tasks_list(uid, date=None, date_from=None, date_to=None):
+    if date:
+        rows = db(f"SELECT {TASK_COLS} FROM tasks WHERE user_id=? AND date=? ORDER BY created", (uid, date))
+    elif date_from and date_to:
+        rows = db(f"SELECT {TASK_COLS} FROM tasks WHERE user_id=? AND date>=? AND date<=? ORDER BY date,created",
+                   (uid, date_from, date_to))
+    else:
+        rows = db(f"SELECT {TASK_COLS} FROM tasks WHERE user_id=? ORDER BY date,created", (uid,))
+    return [_task(r) for r in rows]
+
+def task_add(uid, date, project, title, action):
+    tid = secrets.token_hex(5)
+    now = int(time.time())
+    db("INSERT INTO tasks(id,user_id,date,project,title,action,status,note,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?)",
+       (tid, uid, date, (project or "").strip()[:60], title.strip()[:200], (action or "").strip()[:2000], "plan", "", now, now))
+    return _task((db(f"SELECT {TASK_COLS} FROM tasks WHERE id=?", (tid,)) or [None])[0])
+
+def task_update(uid, tid, fields):
+    row = (db(f"SELECT {TASK_COLS} FROM tasks WHERE id=? AND user_id=?", (tid, uid)) or [None])[0]
+    if not row:
+        return None
+    sets, args = [], []
+    if "status" in fields and fields["status"] in TASK_STATUSES:
+        sets.append("status=?"); args.append(fields["status"])
+    for k in ("title", "action", "project", "date", "note"):
+        if k in fields:
+            sets.append(f"{k}=?"); args.append(str(fields[k])[:2000])
+    if sets:
+        sets.append("updated=?"); args.append(int(time.time()))
+        args += [tid, uid]
+        db(f"UPDATE tasks SET {','.join(sets)} WHERE id=? AND user_id=?", tuple(args))
+    return _task((db(f"SELECT {TASK_COLS} FROM tasks WHERE id=?", (tid,)) or [None])[0])
+
+def task_delete(uid, tid):
+    before = db("SELECT id FROM tasks WHERE id=? AND user_id=?", (tid, uid))
+    db("DELETE FROM tasks WHERE id=? AND user_id=?", (tid, uid))
+    return bool(before)
 
 
 # ---------- аналітика будь-якого каналу YouTube ----------
