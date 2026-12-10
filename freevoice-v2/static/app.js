@@ -549,11 +549,22 @@ async function mountTasks(v) {
         <input class="full" id="tf-title" placeholder="Назва задачі (напр. Рендер + публікація: curveL, FR)" required>
         <input id="tf-date" type="date" required>
         <input id="tf-time" type="time" placeholder="Година">
-        <input id="tf-project" list="ts-projects" placeholder="Проєкт (Rulemo FR / ПДР / X ...)">
-        <datalist id="ts-projects"><option value="Rulemo US"><option value="Rulemo FR"><option value="Rulemo ES"><option value="Rulemo DE"><option value="Rulemo PL"><option value="X/Twitter"><option value="Threads"><option value="ПДР"><option value="Lessons Studio"></datalist>
+        <div class="full" id="tf-project-chips" style="display:flex;gap:6px;flex-wrap:wrap"></div>
+        <input class="full" id="tf-project" list="ts-projects" placeholder="Проєкт">
+        <datalist id="ts-projects"></datalist>
         <textarea id="tf-action" placeholder="Деталі / що саме зробити"></textarea>
         <button class="btn primary full" type="submit">Додати</button>
       </form></section>`;
+
+  async function loadProjects() {
+    try {
+      const projects = (await api('/api/tasks/projects')).projects || [];
+      $('ts-projects').innerHTML = projects.map(p => `<option value="${esc(p)}">`).join('');
+      $('tf-project-chips').innerHTML = projects.slice(0, 4).map(p => `<button type="button" class="btn sm" data-p="${esc(p)}">${esc(p)}</button>`).join('');
+      $('tf-project-chips').querySelectorAll('[data-p]').forEach(b => b.onclick = () => { $('tf-project').value = b.dataset.p; });
+    } catch (e) {}
+  }
+  loadProjects();
 
   const dayList = () => { const s = new Date(todayStr + 'T00:00:00'); s.setDate(s.getDate() - 2);
     return Array.from({length: 14}, (_, i) => { const d = new Date(s); d.setDate(d.getDate() + i); return d; }); };
@@ -603,8 +614,8 @@ async function mountTasks(v) {
     if (!title || !date) return;
     try {
       await api('/api/tasks', {method: 'POST', body: JSON.stringify({title, date, time: $('tf-time').value, project: $('tf-project').value.trim(), action: $('tf-action').value.trim()})});
-      $('tf-title').value = ''; $('tf-action').value = ''; $('tf-time').value = ''; selected = date;
-      drawDays(); drawList();
+      $('tf-title').value = ''; $('tf-action').value = ''; $('tf-time').value = ''; $('tf-project').value = ''; selected = date;
+      drawDays(); drawList(); loadProjects();
     } catch (er) { toast(er.message); }
   };
   await drawDays(); await drawList();
