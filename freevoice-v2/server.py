@@ -271,6 +271,9 @@ class H(BaseHTTPRequestHandler):
                                   "pending": yt.pending_count() if (ok and u["admin"]) else 0,
                                   "channels": [{"id": c["id"], "label": c["label"], "key": c["api_key"], "connected": bool(c["refresh_token"]),
                                                 "google": c.get("google_email", ""), "x": c.get("x_name") if c.get("x_refresh") else ""} for c in chs]} if u else None)})
+        elif p.path == "/api/tasks/projects":
+            u = self._user()
+            self._json({"projects": yt.task_projects(u["id"])})
         elif p.path == "/api/tasks":
             u = self._user()
             q = {k: v[0] for k, v in parse_qs(p.query).items()}

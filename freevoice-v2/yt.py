@@ -514,6 +514,12 @@ def task_update(uid, tid, fields):
         db(f"UPDATE tasks SET {','.join(sets)} WHERE id=? AND user_id=?", tuple(args))
     return _task((db(f"SELECT {TASK_COLS} FROM tasks WHERE id=?", (tid,)) or [None])[0])
 
+def task_projects(uid, limit=50):
+    """Проєкти, якими реально користувались, найновіші спочатку (без повторів)."""
+    rows = db("SELECT project, MAX(created) FROM tasks WHERE user_id=? AND project<>'' GROUP BY project ORDER BY MAX(created) DESC LIMIT ?",
+              (uid, limit))
+    return [r[0] for r in rows]
+
 def task_delete(uid, tid):
     before = db("SELECT id FROM tasks WHERE id=? AND user_id=?", (tid, uid))
     db("DELETE FROM tasks WHERE id=? AND user_id=?", (tid, uid))
