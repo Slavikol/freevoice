@@ -328,3 +328,28 @@ h3.sub{margin:14px 0 4px;font-size:14px;color:#cfcfcf}
 .urow{display:flex;gap:14px;align-items:center;padding:14px 22px;border-top:1px solid var(--line);flex-wrap:wrap}
 .urow .ut{flex:1;min-width:200px}.urow .ut b{display:block;overflow-wrap:anywhere}.urow small{color:var(--muted)}
 .urow .note{margin:4px 0 0;font-size:13.5px;color:#cfcfcf;font-style:italic}
+
+/* ---- графік задач ---- */
+.daystrip{display:flex;gap:8px;overflow-x:auto;padding:4px 2px 10px}
+.daystrip .dcard{flex:0 0 auto;min-width:64px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:8px 10px;cursor:pointer;text-align:center}
+.daystrip .dcard.on{border-color:var(--y);box-shadow:0 0 0 1px rgba(255,214,10,.3)}
+.daystrip .dow{font-size:11px;color:var(--muted)}
+.daystrip .dnum{font-size:16px;font-weight:800;margin:2px 0}
+.daystrip .dbar{height:4px;border-radius:2px;background:#262626;overflow:hidden;margin-top:5px}
+.daystrip .dbar i{display:block;height:100%;background:var(--ok)}
+.daystrip .dcnt{font-size:10.5px;color:var(--muted);margin-top:3px}
+.task-row{display:flex;gap:12px;align-items:flex-start;padding:14px 22px;border-top:1px solid var(--line)}
+.task-row:first-child{border-top:0}
+.task-row .tdot{width:10px;height:10px;border-radius:50%;margin-top:6px;flex:none}
+.task-row .tdot.plan{background:var(--y2)}.task-row .tdot.done{background:var(--ok)}.task-row .tdot.failed{background:var(--bad)}.task-row .tdot.skipped{background:var(--muted)}
+.task-row .tb{flex:1;min-width:0}
+.task-row .tb b{display:block;overflow-wrap:anywhere}
+.task-row .tact{margin:5px 0 0;font-size:13px;color:#cfcfcf;white-space:pre-wrap}
+.task-row .tctrl{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.task-row .tctrl button{font-size:12px;padding:4px 10px;border-radius:99px;border:1px solid var(--line);background:#0f0f0f;color:var(--fg);cursor:pointer}
+.task-row .tctrl button.on{border-color:var(--y);color:var(--y)}
+.task-row .tdel{margin-left:auto;color:var(--bad);border-color:transparent!important;background:transparent!important}
+.taskform{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:16px 22px}
+.taskform input,.taskform textarea{padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:#0f0f0f;color:var(--fg);font:inherit;font-size:13.5px}
+.taskform textarea{grid-column:1/-1;min-height:60px;resize:vertical}
+.taskform .full{grid-column:1/-1}

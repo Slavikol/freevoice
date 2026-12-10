@@ -323,6 +323,11 @@ const VIEWS = {
     await draw();
   }},
 
+  tasks: {title: 'Графік задач', async render(v) {
+    if (!ME.user) return v.innerHTML = loginCard('вести графік задач');
+    await mountTasks(v);
+  }},
+
   voice: {title: 'Озвучка тексту', render: v => mountVoice(v)},
   upload: {title: 'Завантаження в YouTube', render: v => mountUpload(v)},
 
@@ -529,6 +534,78 @@ function mountUpload(v) {
     } catch (e) { $('yt-st').textContent = '❌ ' + e.message; }
     finally { $('x-go').disabled = $('yt-go').disabled = false; }
   };
+}
+
+/* ---------- графік задач ---------- */
+const TASK_STATUS_LABEL = {plan: 'план', done: 'готово', failed: 'не вийшло', skipped: 'пропущено'};
+async function mountTasks(v) {
+  const todayStr = new Date().toISOString().slice(0, 10);
+  let selected = todayStr;
+  v.innerHTML = `<section class="card"><div class="daystrip" id="ts-days"></div></section>
+    <section class="card" style="margin-top:16px"><div class="sec-h pad" style="padding-bottom:6px"><h2 id="ts-daytitle"></h2><span class="muted" id="ts-prog" style="font-size:13px"></span></div><div id="ts-list"></div></section>
+    <section class="card" style="margin-top:16px"><div class="pad" style="padding-bottom:0"><h2>Додати задачу</h2></div>
+      <form class="taskform" id="ts-form">
+        <input class="full" id="tf-title" placeholder="Назва задачі (напр. Рендер + публікація: curveL, FR)" required>
+        <input id="tf-date" type="date" required>
+        <input id="tf-project" list="ts-projects" placeholder="Проєкт (Rulemo FR / ПДР / X ...)">
+        <datalist id="ts-projects"><option value="Rulemo US"><option value="Rulemo FR"><option value="Rulemo ES"><option value="Rulemo DE"><option value="Rulemo PL"><option value="X/Twitter"><option value="Threads"><option value="ПДР"><option value="Lessons Studio"></datalist>
+        <textarea id="tf-action" placeholder="Деталі / що саме зробити"></textarea>
+        <button class="btn primary full" type="submit">Додати</button>
+      </form></section>`;
+
+  const dayList = () => { const s = new Date(todayStr + 'T00:00:00'); s.setDate(s.getDate() - 2);
+    return Array.from({length: 14}, (_, i) => { const d = new Date(s); d.setDate(d.getDate() + i); return d; }); };
+  const fmtD = d => d.toISOString().slice(0, 10);
+  const dow = d => ['нд', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'][d.getDay()];
+
+  async function drawDays() {
+    const days = dayList(), from = fmtD(days[0]), to = fmtD(days[days.length - 1]);
+    const all = (await api(`/api/tasks?from=${from}&to=${to}`)).tasks;
+    $('ts-days').innerHTML = days.map(d => {
+      const ds = fmtD(d), dt = all.filter(t => t.date === ds), done = dt.filter(t => t.status === 'done').length;
+      const pct = dt.length ? Math.round(done / dt.length * 100) : 0;
+      return `<div class="dcard${ds === selected ? ' on' : ''}" data-d="${ds}"><div class="dow">${dow(d)}${ds === todayStr ? ' •' : ''}</div><div class="dnum">${d.getDate()}</div><div class="dbar"><i style="width:${pct}%"></i></div><div class="dcnt">${dt.length ? done + '/' + dt.length : '—'}</div></div>`;
+    }).join('');
+    $('ts-days').querySelectorAll('[data-d]').forEach(e => e.onclick = () => { selected = e.dataset.d; drawDays(); drawList(); });
+  }
+
+  async function drawList() {
+    $('tf-date').value = selected;
+    $('ts-daytitle').textContent = new Date(selected + 'T00:00:00').toLocaleDateString('uk-UA', {weekday: 'long', day: 'numeric', month: 'long'});
+    const tasks = (await api('/api/tasks?date=' + selected)).tasks;
+    const done = tasks.filter(t => t.status === 'done').length;
+    $('ts-prog').textContent = tasks.length ? `${done}/${tasks.length} виконано` : '';
+    if (!tasks.length) { $('ts-list').innerHTML = '<div class="empty">Задач на цей день немає</div>'; return; }
+    $('ts-list').innerHTML = tasks.map(t => `<div class="task-row">
+        <div class="tdot ${t.status}"></div>
+        <div class="tb"><b>${esc(t.title)}</b><div class="muted" style="font-size:12.5px;margin-top:2px">${t.project ? esc(t.project) + ' · ' : ''}${TASK_STATUS_LABEL[t.status]}</div>
+          ${t.action ? `<div class="tact">${esc(t.action)}</div>` : ''}
+          <div class="tctrl">${['plan', 'done', 'failed', 'skipped'].map(s => `<button class="${t.status === s ? 'on' : ''}" data-s="${s}">${TASK_STATUS_LABEL[s]}</button>`).join('')}<button class="tdel" data-del>видалити</button></div>
+        </div></div>`).join('');
+    $('ts-list').querySelectorAll('[data-s]').forEach(b => b.onclick = async () => {
+      const row = b.closest('.task-row'); const id = tasks[[...$('ts-list').children].indexOf(row)].id;
+      await api('/api/tasks/update?id=' + id, {method: 'POST', body: JSON.stringify({status: b.dataset.s})});
+      drawDays(); drawList();
+    });
+    $('ts-list').querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+      if (!confirm('Видалити задачу?')) return;
+      const row = b.closest('.task-row'); const id = tasks[[...$('ts-list').children].indexOf(row)].id;
+      await api('/api/tasks/delete?id=' + id, {method: 'POST'});
+      drawDays(); drawList();
+    });
+  }
+
+  $('ts-form').onsubmit = async e => {
+    e.preventDefault();
+    const title = $('tf-title').value.trim(), date = $('tf-date').value;
+    if (!title || !date) return;
+    try {
+      await api('/api/tasks', {method: 'POST', body: JSON.stringify({title, date, project: $('tf-project').value.trim(), action: $('tf-action').value.trim()})});
+      $('tf-title').value = ''; $('tf-action').value = ''; selected = date;
+      drawDays(); drawList();
+    } catch (er) { toast(er.message); }
+  };
+  await drawDays(); await drawList();
 }
 
 /* ---------- роутер ---------- */
