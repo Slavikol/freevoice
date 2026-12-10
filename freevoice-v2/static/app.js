@@ -547,6 +547,7 @@ async function mountTasks(v) {
       <form class="taskform" id="ts-form">
         <input class="full" id="tf-title" placeholder="Назва задачі (напр. Рендер + публікація: curveL, FR)" required>
         <input id="tf-date" type="date" required>
+        <input id="tf-time" type="time" placeholder="Година">
         <input id="tf-project" list="ts-projects" placeholder="Проєкт (Rulemo FR / ПДР / X ...)">
         <datalist id="ts-projects"><option value="Rulemo US"><option value="Rulemo FR"><option value="Rulemo ES"><option value="Rulemo DE"><option value="Rulemo PL"><option value="X/Twitter"><option value="Threads"><option value="ПДР"><option value="Lessons Studio"></datalist>
         <textarea id="tf-action" placeholder="Деталі / що саме зробити"></textarea>
@@ -578,7 +579,7 @@ async function mountTasks(v) {
     if (!tasks.length) { $('ts-list').innerHTML = '<div class="empty">Задач на цей день немає</div>'; return; }
     $('ts-list').innerHTML = tasks.map(t => `<div class="task-row">
         <div class="tdot ${t.status}"></div>
-        <div class="tb"><b>${esc(t.title)}</b><div class="muted" style="font-size:12.5px;margin-top:2px">${t.project ? esc(t.project) + ' · ' : ''}${TASK_STATUS_LABEL[t.status]}</div>
+        <div class="tb"><b>${t.time ? `<span class="muted" style="font-weight:800">${esc(t.time)}</span> · ` : ''}${esc(t.title)}</b><div class="muted" style="font-size:12.5px;margin-top:2px">${t.project ? esc(t.project) + ' · ' : ''}${TASK_STATUS_LABEL[t.status]}</div>
           ${t.action ? `<div class="tact">${esc(t.action)}</div>` : ''}
           <div class="tctrl">${['plan', 'done', 'failed', 'skipped'].map(s => `<button class="${t.status === s ? 'on' : ''}" data-s="${s}">${TASK_STATUS_LABEL[s]}</button>`).join('')}<button class="tdel" data-del>видалити</button></div>
         </div></div>`).join('');
@@ -600,8 +601,8 @@ async function mountTasks(v) {
     const title = $('tf-title').value.trim(), date = $('tf-date').value;
     if (!title || !date) return;
     try {
-      await api('/api/tasks', {method: 'POST', body: JSON.stringify({title, date, project: $('tf-project').value.trim(), action: $('tf-action').value.trim()})});
-      $('tf-title').value = ''; $('tf-action').value = ''; selected = date;
+      await api('/api/tasks', {method: 'POST', body: JSON.stringify({title, date, time: $('tf-time').value, project: $('tf-project').value.trim(), action: $('tf-action').value.trim()})});
+      $('tf-title').value = ''; $('tf-action').value = ''; $('tf-time').value = ''; selected = date;
       drawDays(); drawList();
     } catch (er) { toast(er.message); }
   };
