@@ -402,7 +402,7 @@ class H(BaseHTTPRequestHandler):
                 title = (d.get("title") or "").strip()
                 if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) or not title:
                     return self._json({"error": "потрібні date (YYYY-MM-DD) і title"}, 400)
-                self._json(yt.task_add(u["id"], date, d.get("project", ""), title, d.get("action", "")))
+                self._json(yt.task_add(u["id"], date, d.get("project", ""), title, d.get("action", ""), d.get("time", "")))
             except Exception as e:
                 self._json({"error": str(e)[:300]}, 400)
         elif p.path == "/api/tasks/update":
