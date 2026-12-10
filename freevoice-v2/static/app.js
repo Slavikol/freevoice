@@ -538,8 +538,9 @@ function mountUpload(v) {
 
 /* ---------- графік задач ---------- */
 const TASK_STATUS_LABEL = {plan: 'план', done: 'готово', failed: 'не вийшло', skipped: 'пропущено'};
+const fmtLocalDate = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 async function mountTasks(v) {
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = fmtLocalDate(new Date());
   let selected = todayStr;
   v.innerHTML = `<section class="card"><div class="daystrip" id="ts-days"></div></section>
     <section class="card" style="margin-top:16px"><div class="sec-h pad" style="padding-bottom:6px"><h2 id="ts-daytitle"></h2><span class="muted" id="ts-prog" style="font-size:13px"></span></div><div id="ts-list"></div></section>
@@ -556,7 +557,7 @@ async function mountTasks(v) {
 
   const dayList = () => { const s = new Date(todayStr + 'T00:00:00'); s.setDate(s.getDate() - 2);
     return Array.from({length: 14}, (_, i) => { const d = new Date(s); d.setDate(d.getDate() + i); return d; }); };
-  const fmtD = d => d.toISOString().slice(0, 10);
+  const fmtD = fmtLocalDate;
   const dow = d => ['нд', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'][d.getDay()];
 
   async function drawDays() {
