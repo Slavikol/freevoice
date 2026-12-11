@@ -353,3 +353,19 @@ h3.sub{margin:14px 0 4px;font-size:14px;color:#cfcfcf}
 .taskform input,.taskform textarea{padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:#0f0f0f;color:var(--fg);font:inherit;font-size:13.5px}
 .taskform textarea{grid-column:1/-1;min-height:60px;resize:vertical}
 .taskform .full{grid-column:1/-1}
+
+/* ---- телефон: має стояти в кінці файлу, щоб перебивати стилі вище ---- */
+.planbox{padding:18px 22px;display:flex;flex-direction:column;gap:10px}
+.planbox textarea{min-height:130px;resize:vertical;font-size:16px}
+.task-row .tnote{margin:6px 0 0;font-size:13px;color:var(--y);white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:860px){
+  body{overflow:hidden}
+  .shell{grid-template-columns:minmax(0,1fr)}
+  .side{position:fixed;padding-bottom:calc(18px + env(safe-area-inset-bottom))}
+  input,select,textarea,.field,textarea.field,.taskform input,.taskform textarea{font-size:16px}
+  .taskform{grid-template-columns:minmax(0,1fr);padding:14px 16px}
+  .taskform>*{grid-column:1/-1;min-width:0}
+  .planbox{padding:16px}
+  .task-row{padding:14px 16px}
+  .task-row .tctrl button{padding:8px 12px}
+}

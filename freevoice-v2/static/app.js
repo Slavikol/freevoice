@@ -157,7 +157,7 @@ const VIEWS = {
     const name = u ? u.email.split('@')[0] : '';
     let h = `<section class="hero"><div><h2>${u ? `Привіт, <span>${esc(name)}</span> 👋` : 'Твій канал. <span>Твій рій.</span>'}</h2>
       <p>${u ? 'Ваша аналітика, пошук чужих каналів, рейтинг спільноти й чат — усе в одному місці. Озвучка та завантаження відео — в інструментах.' : 'YouTube-студія для творців: аналітика каналу, аналітика будь-якого YouTube-каналу (перегляди по годинах, топ-відео, орієнтовний заробіток), рейтинг спільноти, чат та безкоштовна озвучка. Підключіть канал і побачите, де ви серед інших.'}</p></div>
-      <div class="btns">${u ? '<a class="btn primary" href="#/voice">🎙 Нова озвучка</a><a class="btn" href="#/upload">⬆ Завантажити відео</a>' : (ME.enabled ? '<a class="btn primary" href="/auth/login">▶ Підключити YouTube</a>' : '') + '<a class="btn" href="#/voice">🎙 Спробувати озвучку</a>'}</div></section>`;
+      <div class="btns">${u ? '<a class="btn primary" href="#/tasks">📝 Дати план Claude</a><a class="btn" href="#/voice">🎙 Нова озвучка</a><a class="btn" href="#/upload">⬆ Завантажити відео</a>' : (ME.enabled ? '<a class="btn primary" href="/auth/login">▶ Підключити YouTube</a>' : '') + '<a class="btn" href="#/voice">🎙 Спробувати озвучку</a>'}</div></section>`;
     if (chs.length) {
       const S = chs.reduce((a, c) => ({subs: a.subs + c.subs, views: a.views + c.views, videos: a.videos + c.videos}), {subs: 0, views: 0, videos: 0});
       h += `<div class="kpis">${kpi('Підписники', fmt(S.subs), delta7(aggHistory(chs, 'subs')), 1)}${kpi('Перегляди', fmt(S.views), delta7(aggHistory(chs, 'views')))}${kpi('Відео', fmt(S.videos), delta7(aggHistory(chs, 'videos')))}${kpi('Каналів у вас', chs.length)}</div>
@@ -542,7 +542,11 @@ const fmtLocalDate = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStar
 async function mountTasks(v) {
   const todayStr = fmtLocalDate(new Date());
   let selected = todayStr;
-  v.innerHTML = `<section class="card"><div class="daystrip" id="ts-days"></div></section>
+  v.innerHTML = `<section class="card"><form class="planbox" id="pl-form"><h2>📝 План для Claude</h2>
+      <textarea class="field" id="pl-text" maxlength="2000" required placeholder="Напишіть своїми словами, що зробити і коли. Наприклад: о 18:00 зроби відео Rulemo FR і виклади"></textarea>
+      <button class="btn primary" type="submit">Надіслати</button>
+      <p class="hint">Claude прочитає план, коли ваш компʼютер увімкнений і Claude на ньому запущений. Відповідь зʼявиться під задачею.</p></form></section>
+    <section class="card" style="margin-top:16px"><div class="daystrip" id="ts-days"></div></section>
     <section class="card" style="margin-top:16px"><div class="sec-h pad" style="padding-bottom:6px"><h2 id="ts-daytitle"></h2><span class="muted" id="ts-prog" style="font-size:13px"></span></div><div id="ts-list"></div></section>
     <section class="card" style="margin-top:16px"><div class="pad" style="padding-bottom:0"><h2>Додати задачу</h2></div>
       <form class="taskform" id="ts-form">
@@ -593,6 +597,7 @@ async function mountTasks(v) {
         <div class="tdot ${t.status}"></div>
         <div class="tb"><b>${t.time ? `<span class="muted" style="font-weight:800">${esc(t.time)}</span> · ` : ''}${esc(t.title)}</b><div class="muted" style="font-size:12.5px;margin-top:2px">${t.project ? esc(t.project) + ' · ' : ''}${TASK_STATUS_LABEL[t.status]}</div>
           ${t.action ? `<div class="tact">${esc(t.action)}</div>` : ''}
+          ${t.note ? `<div class="tnote">💬 ${esc(t.note)}</div>` : ''}
           <div class="tctrl">${['plan', 'done', 'failed', 'skipped'].map(s => `<button class="${t.status === s ? 'on' : ''}" data-s="${s}">${TASK_STATUS_LABEL[s]}</button>`).join('')}<button class="tdel" data-del>видалити</button></div>
         </div></div>`).join('');
     $('ts-list').querySelectorAll('[data-s]').forEach(b => b.onclick = async () => {
@@ -607,6 +612,20 @@ async function mountTasks(v) {
       drawDays(); drawList();
     });
   }
+
+  $('pl-form').onsubmit = async e => {
+    e.preventDefault();
+    const text = $('pl-text').value.trim(), btn = e.target.querySelector('button');
+    if (!text) return;
+    btn.disabled = true;
+    try {
+      const date = fmtLocalDate(new Date());
+      await api('/api/tasks', {method: 'POST', body: JSON.stringify({title: text.split('\n')[0].slice(0, 80), date, time: '', project: 'План з телефону', action: text})});
+      $('pl-text').value = ''; selected = date; toast('✅ План надіслано');
+      drawDays(); drawList(); loadProjects();
+    } catch (er) { toast(er.message); }
+    finally { btn.disabled = false; }
+  };
 
   $('ts-form').onsubmit = async e => {
     e.preventDefault();
